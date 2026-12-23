@@ -250,18 +250,6 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            if (hasWebPage) ...[
-                              Icon(
-                                focusedTab.isSecure
-                                    ? Icons.verified_user_outlined
-                                    : Icons.warning_amber_rounded,
-                                size: 13,
-                                color: focusedTab.isSecure
-                                    ? palette.shieldGreen
-                                    : palette.dangerRed,
-                              ),
-                              const SizedBox(width: 6),
-                            ],
                             Flexible(
                               child: Text(
                                 hasWebPage
@@ -458,11 +446,11 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                         ),
                         const SizedBox(width: 6),
 
-                        // Unified Omnibar Pill
+                        // Clean Shield-free Omnibar Pill with right-side Marvin action
                         Expanded(
                           child: Container(
                             height: 38,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            padding: const EdgeInsets.only(left: 14, right: 6),
                             decoration: BoxDecoration(
                               color: palette.surfaceElevated
                                   .withValues(alpha: 0.92),
@@ -475,25 +463,6 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                             ),
                             child: Row(
                               children: [
-                                if (focusedTab != null && !focusedTab.isBlank) ...[
-                                  InkWell(
-                                    onTap: widget.onOpenSiteInfo,
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(4),
-                                      child: Icon(
-                                        focusedTab.isSecure
-                                            ? Icons.verified_user_outlined
-                                            : Icons.warning_amber_rounded,
-                                        size: 16,
-                                        color: focusedTab.isSecure
-                                            ? palette.shieldGreen
-                                            : palette.dangerRed,
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                ],
                                 Expanded(
                                   child: TextField(
                                     controller: _urlCtrl,
@@ -504,7 +473,7 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                                     ),
                                     decoration: InputDecoration(
                                       hintText:
-                                          'Search ${state.defaultSearchEngine.name}, enter URL, or use !bangs (⌘L)',
+                                          'Search ${state.defaultSearchEngine.name} or enter URL (⌘L)',
                                       hintStyle: TextStyle(
                                         fontSize: 13.5,
                                         color: palette.inkMuted,
@@ -522,36 +491,13 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                                     },
                                   ),
                                 ),
-                                if (focusedTab != null &&
-                                    !focusedTab.isBlank &&
-                                    focusedTab.blockedCount > 0)
-                                  Container(
-                                    margin: const EdgeInsets.only(right: 6),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
-                                      vertical: 2,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: palette.shieldGreen
-                                          .withValues(alpha: 0.14),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      '${focusedTab.blockedCount}',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: palette.shieldGreen,
-                                      ),
-                                    ),
-                                  ),
                                 if (focusedTab != null && !focusedTab.isBlank)
                                   InkWell(
                                     onTap: () =>
                                         ctrl.toggleBookmarkForFocusedTab(),
                                     borderRadius: BorderRadius.circular(8),
                                     child: Padding(
-                                      padding: const EdgeInsets.all(4),
+                                      padding: const EdgeInsets.all(5),
                                       child: Icon(
                                         ctrl.isBookmarked(focusedTab.url)
                                             ? Icons.star_rounded
@@ -560,6 +506,28 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                                         color: ctrl.isBookmarked(focusedTab.url)
                                             ? spaceAccent
                                             : palette.inkMuted,
+                                      ),
+                                    ),
+                                  ),
+                                if (aiAvailable)
+                                  InkWell(
+                                    onTap: () {
+                                      final q = _urlCtrl.text.trim();
+                                      _urlFocus.unfocus();
+                                      if (q.isNotEmpty &&
+                                          q != focusedTab?.url) {
+                                        aiCtrl.sendPrompt(prompt: q);
+                                      } else {
+                                        aiCtrl.openPanel();
+                                      }
+                                    },
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(5),
+                                      child: Icon(
+                                        Icons.auto_awesome_rounded,
+                                        size: 17,
+                                        color: spaceAccent,
                                       ),
                                     ),
                                   ),

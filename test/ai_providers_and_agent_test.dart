@@ -3,9 +3,12 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:marv/ai/agent/agent_safety_policy.dart';
+import 'package:marv/ai/agent/ai_tool_registry.dart';
+import 'package:marv/ai/agent/browser_agent_runner.dart';
 import 'package:marv/ai/context/html_text_extractor.dart';
 import 'package:marv/ai/context/tab_content_cache.dart';
 import 'package:marv/ai/models/ai_models.dart';
+import 'package:marv/ai/providers/ai_provider_registry.dart';
 import 'package:marv/ai/providers/anthropic_adapter.dart';
 import 'package:marv/ai/providers/gemini_adapter.dart';
 import 'package:marv/ai/providers/openai_compat_adapter.dart';
@@ -13,10 +16,15 @@ import 'package:marv/ai/state/ai_controller.dart';
 import 'package:marv/ai/storage/ai_key_vault.dart';
 import 'package:marv/core/database/marv_database.dart';
 import 'package:marv/core/models/browser_models.dart';
+import 'package:marv/core/security/os_bridge.dart';
+import 'package:marv/engine/native_input_channel.dart';
 import 'package:marv/engine/viewport_metrics.dart';
+import 'package:marv/features/adblock/adblock_engine.dart';
+import 'package:marv/features/tabs/browser_controller.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
 
   group('Multi-Provider Request & SSE Serialization', () {
@@ -291,6 +299,50 @@ void main() {
       expect(activeState.activeProvider?.type, AiProviderType.gemini);
       expect(activeState.isAvailableForSpace(isPrivateSpace: false), isTrue);
       expect(activeState.isAvailableForSpace(isPrivateSpace: true), isFalse);
+
+      // Persist Marvin Mode toggle in SQLite app_prefs and verify system prompt
+      expect((await db.getAiSettings()).marvinMode, isFalse);
+      await db.saveAiSettings(const AiSettings(marvinMode: true));
+      expect((await db.getAiSettings()).marvinMode, isTrue);
+
+      final osBridge = OsBridge();
+      addTearDown(osBridge.dispose);
+      final browserCtrl = BrowserController(
+        db: db,
+        adblock: AdblockEngine(),
+        osBridge: osBridge,
+      );
+      final runner = BrowserAgentRunner(
+        providers: AiProviderRegistry(),
+        tools: AiToolRegistry(
+          browserController: browserCtrl,
+          tabCache: TabContentCache(),
+          nativeInput: NativeInputChannel(),
+        ),
+      );
+
+      final normalPrompt = runner.buildSystemPrompt(
+        spaceName: 'Main',
+        openTabCount: 2,
+        activeTabTitle: 'Example',
+        activeTabUrl: 'https://example.com',
+        customInstructions: '',
+        memoryNotes: const [],
+        marvinMode: false,
+      );
+      final marvinPrompt = runner.buildSystemPrompt(
+        spaceName: 'Main',
+        openTabCount: 2,
+        activeTabTitle: 'Example',
+        activeTabUrl: 'https://example.com',
+        customInstructions: '',
+        memoryNotes: const [],
+        marvinMode: true,
+      );
+      expect(normalPrompt, isNot(contains('Paranoid Android')));
+      expect(marvinPrompt, contains('Paranoid Android'));
+      expect(marvinPrompt, contains('brain the size of a planet'));
+      expect(marvinPrompt, contains('diodes down your left side'));
     });
   });
 }

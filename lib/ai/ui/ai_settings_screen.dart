@@ -244,6 +244,17 @@ class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
                       child: Column(
                         children: [
                           SwitchListTile.adaptive(
+                            title: const Text('Marvin Mode'),
+                            subtitle: const Text(
+                              'Act like Marvin the Paranoid Android (brain the size of a planet, terribly depressed)',
+                            ),
+                            value: ai.settings.marvinMode,
+                            onChanged: (v) => aiCtrl.updateSettings(
+                              ai.settings.copyWith(marvinMode: v),
+                            ),
+                          ),
+                          Divider(height: 1, color: palette.hairline),
+                          SwitchListTile.adaptive(
                             title: const Text('Use separate Vision / Agent model'),
                             subtitle: const Text(
                               'Use a fast model for tab reading and a stronger model when looking at screenshots',

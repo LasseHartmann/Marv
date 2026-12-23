@@ -105,47 +105,61 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
     final browser = ref.watch(browserControllerProvider);
     final palette = context.marv;
     final activeProvider = ai.activeProvider;
-    final openWebTabs =
-        browser.activeSpaceTabs.where((t) => !t.isBlank).toList();
+    final openWebTabs = browser
+        .openTabs(useTabGroups: !widget.isPhoneSheet)
+        .where((t) => !t.isBlank)
+        .toList();
 
     final headerRow = Padding(
       padding: EdgeInsets.fromLTRB(
         14,
         widget.isPhoneSheet ? 2 : 10,
-        8,
+        6,
         8,
       ),
       child: Row(
         children: [
-          Container(
-            width: 28,
-            height: 28,
-            decoration: BoxDecoration(
-              color: palette.accent.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(9),
+          if (_showHistory)
+            IconButton(
+              tooltip: 'Back to Chat',
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                Icons.arrow_back_rounded,
+                size: 19,
+                color: palette.inkSecondary,
+              ),
+              onPressed: () => setState(() => _showHistory = false),
+            )
+          else
+            Container(
+              width: 26,
+              height: 26,
+              decoration: BoxDecoration(
+                color: palette.accent.withValues(alpha: 0.13),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(
+                Icons.auto_awesome_rounded,
+                size: 15,
+                color: palette.accent,
+              ),
             ),
-            child: Icon(
-              Icons.auto_awesome_rounded,
-              size: 16,
-              color: palette.accent,
-            ),
-          ),
           const SizedBox(width: 9),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Marvin',
+                  _showHistory ? 'Chat History' : 'Marvin',
                   style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w600,
                     color: palette.inkPrimary,
                   ),
                 ),
-                if (activeProvider != null)
+                if (!_showHistory && activeProvider != null)
                   Text(
-                    '${activeProvider.name} · ${activeProvider.chatModel}',
+                    activeProvider.chatModel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -156,43 +170,65 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
               ],
             ),
           ),
-          IconButton(
-            tooltip: 'Chat History',
-            visualDensity: VisualDensity.compact,
+          // Borderless ghost ••• menu (consolidates New Chat, History & Settings)
+          PopupMenuButton<String>(
+            key: const ValueKey('marvin_more_menu_btn'),
+            tooltip: 'Marvin Menu',
             icon: Icon(
-              _showHistory
-                  ? Icons.chat_bubble_outline_rounded
-                  : Icons.history_rounded,
-              size: 19,
+              Icons.more_horiz_rounded,
+              size: 21,
               color: palette.inkSecondary,
             ),
-            onPressed: () {
-              aiCtrl.refreshConversationsForCurrentSpace();
-              setState(() => _showHistory = !_showHistory);
+            onSelected: (action) {
+              switch (action) {
+                case 'new':
+                  setState(() => _showHistory = false);
+                  aiCtrl.startNewChat();
+                case 'history':
+                  aiCtrl.refreshConversationsForCurrentSpace();
+                  setState(() => _showHistory = !_showHistory);
+                case 'settings':
+                  widget.onOpenAiSettings();
+              }
             },
-          ),
-          IconButton(
-            tooltip: 'New Chat',
-            visualDensity: VisualDensity.compact,
-            icon: Icon(
-              Icons.edit_square,
-              size: 18,
-              color: palette.inkSecondary,
-            ),
-            onPressed: () {
-              setState(() => _showHistory = false);
-              aiCtrl.startNewChat();
-            },
-          ),
-          IconButton(
-            tooltip: 'Marvin Settings & Keys',
-            visualDensity: VisualDensity.compact,
-            icon: Icon(
-              Icons.tune_rounded,
-              size: 18,
-              color: palette.inkSecondary,
-            ),
-            onPressed: widget.onOpenAiSettings,
+            itemBuilder: (ctx) => [
+              const PopupMenuItem(
+                value: 'new',
+                child: Row(
+                  children: [
+                    Icon(Icons.edit_square, size: 18),
+                    SizedBox(width: 10),
+                    Text('New Chat'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'history',
+                child: Row(
+                  children: [
+                    Icon(
+                      _showHistory
+                          ? Icons.chat_bubble_outline_rounded
+                          : Icons.history_rounded,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 10),
+                    Text(_showHistory ? 'Back to Chat' : 'Chat History'),
+                  ],
+                ),
+              ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'settings',
+                child: Row(
+                  children: [
+                    Icon(Icons.tune_rounded, size: 18),
+                    SizedBox(width: 10),
+                    Text('Marvin Settings'),
+                  ],
+                ),
+              ),
+            ],
           ),
           IconButton(
             tooltip: 'Close',
@@ -250,17 +286,7 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
                 : ai.messages.isEmpty
                     ? _EmptyStarterView(
                         scrollController: widget.scrollController,
-                        openTabCount: openWebTabs.length,
-                        skills: ai.skills,
-                        onInvokeSkill: (skill) {
-                          aiCtrl.sendPrompt(prompt: '', skill: skill);
-                        },
-                        onQuickAction: (prompt, {bool allTabs = false}) {
-                          aiCtrl.sendPrompt(
-                            prompt: prompt,
-                            attachAllSpaceTabs: allTabs,
-                          );
-                        },
+                        marvinMode: ai.settings.marvinMode,
                       )
                     : ListView.builder(
                         controller: widget.scrollController,
@@ -380,43 +406,15 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(12, 6, 12, keyboardInset + 10),
                   child: Container(
-                    padding: const EdgeInsets.fromLTRB(8, 4, 6, 4),
+                    padding: const EdgeInsets.fromLTRB(14, 3, 6, 3),
                     decoration: BoxDecoration(
                       color: palette.surfaceElevated,
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(22),
                       border: Border.all(color: palette.hairline),
                     ),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        IconButton(
-                          tooltip: 'Mention @tab or @All Tabs',
-                          visualDensity: VisualDensity.compact,
-                          icon: Icon(
-                            Icons.alternate_email_rounded,
-                            size: 19,
-                            color: _inlineTrigger == '@'
-                                ? palette.accent
-                                : palette.inkMuted,
-                          ),
-                          onPressed: () => setState(() {
-                            _inlineTrigger = _inlineTrigger == '@' ? null : '@';
-                          }),
-                        ),
-                        IconButton(
-                          tooltip: 'Run /skill',
-                          visualDensity: VisualDensity.compact,
-                          icon: Icon(
-                            Icons.bolt_rounded,
-                            size: 19,
-                            color: _inlineTrigger == '/'
-                                ? palette.accent
-                                : palette.inkMuted,
-                          ),
-                          onPressed: () => setState(() {
-                            _inlineTrigger = _inlineTrigger == '/' ? null : '/';
-                          }),
-                        ),
                         Expanded(
                           child: TextField(
                             controller: _inputCtrl,
@@ -431,7 +429,9 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
                             decoration: InputDecoration(
                               hintText: _selectedSkill != null
                                   ? 'Add details for /${_selectedSkill!.slug}…'
-                                  : 'Ask Marvin, @tabs, or /skills…',
+                                  : (ai.settings.marvinMode
+                                      ? 'Ask Marvin (he won\'t enjoy it)…'
+                                      : 'Ask Marvin…'),
                               hintStyle: TextStyle(
                                 fontSize: 14,
                                 color: palette.inkMuted,
@@ -441,7 +441,7 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
                               focusedBorder: InputBorder.none,
                               filled: false,
                               contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 4,
+                                horizontal: 2,
                                 vertical: 10,
                               ),
                             ),
@@ -493,130 +493,59 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
 
 class _EmptyStarterView extends StatelessWidget {
   const _EmptyStarterView({
-    required this.openTabCount,
-    required this.skills,
-    required this.onInvokeSkill,
-    required this.onQuickAction,
     this.scrollController,
+    this.marvinMode = false,
   });
 
-  final int openTabCount;
-  final List<AiSkill> skills;
-  final ValueChanged<AiSkill> onInvokeSkill;
-  final void Function(String prompt, {bool allTabs}) onQuickAction;
   final ScrollController? scrollController;
-
-  static const _priorityOrder = [
-    'summarize',
-    'compare',
-    'brief',
-    'act',
-    'extract',
-    'explain',
-    'draft',
-  ];
-
-  List<AiSkill> _orderedStarterSkills(List<AiSkill> input) {
-    final sorted = List<AiSkill>.from(input);
-    sorted.sort((a, b) {
-      final ia = _priorityOrder.indexOf(a.slug);
-      final ib = _priorityOrder.indexOf(b.slug);
-      if (ia != -1 && ib != -1) return ia.compareTo(ib);
-      if (ia != -1) return -1;
-      if (ib != -1) return 1;
-      return a.slug.compareTo(b.slug);
-    });
-    return sorted;
-  }
+  final bool marvinMode;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.marv;
-    return ListView(
-      controller: scrollController,
-      padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
-      children: [
-        Text(
-          'What can Marvin help with?',
-          style: TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.w600,
-            color: palette.inkPrimary,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Marvin can look at and interact with this website, quick-read all $openTabCount open ${openTabCount == 1 ? 'tab' : 'tabs'}, or switch tabs for you.',
-          style: TextStyle(fontSize: 13, color: palette.inkMuted),
-        ),
-        const SizedBox(height: 16),
-        for (final skill in _orderedStarterSkills(skills))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: Material(
-              color: palette.surfaceElevated,
-              borderRadius: BorderRadius.circular(14),
-              child: InkWell(
-                onTap: () => onInvokeSkill(skill),
-                borderRadius: BorderRadius.circular(14),
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: palette.hairline),
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        controller: scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: constraints.maxHeight),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: palette.accent.withValues(alpha: 0.11),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(
+                      Icons.auto_awesome_rounded,
+                      size: 22,
+                      color: palette.accent,
+                    ),
                   ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: palette.accent.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          '/${skill.slug}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: palette.accent,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              skill.name,
-                              style: TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                                color: palette.inkPrimary,
-                              ),
-                            ),
-                            Text(
-                              skill.description,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: palette.inkMuted,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                  const SizedBox(height: 12),
+                  Text(
+                    marvinMode
+                        ? 'Brain the size of a planet… go on then.'
+                        : 'Ask Marvin anything',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w500,
+                      color: palette.inkSecondary,
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
           ),
-      ],
+        ),
+      ),
     );
   }
 }

@@ -246,6 +246,7 @@ class AiSettings {
     this.allowInPrivateSpace = false,
     this.maxAgentSteps = 15,
     this.customInstructions = '',
+    this.marvinMode = false,
   });
 
   final String activeProviderId;
@@ -253,6 +254,7 @@ class AiSettings {
   final bool allowInPrivateSpace;
   final int maxAgentSteps;
   final String customInstructions;
+  final bool marvinMode;
 
   AiSettings copyWith({
     String? activeProviderId,
@@ -260,6 +262,7 @@ class AiSettings {
     bool? allowInPrivateSpace,
     int? maxAgentSteps,
     String? customInstructions,
+    bool? marvinMode,
   }) {
     return AiSettings(
       activeProviderId: activeProviderId ?? this.activeProviderId,
@@ -267,6 +270,7 @@ class AiSettings {
       allowInPrivateSpace: allowInPrivateSpace ?? this.allowInPrivateSpace,
       maxAgentSteps: maxAgentSteps ?? this.maxAgentSteps,
       customInstructions: customInstructions ?? this.customInstructions,
+      marvinMode: marvinMode ?? this.marvinMode,
     );
   }
 }

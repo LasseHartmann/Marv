@@ -397,30 +397,18 @@ class _WindowDeckOverviewState extends ConsumerState<WindowDeckOverview>
                         SizedBox(
                           width: 48,
                           height: 48,
-                          child: Material(
-                            color: palette.surfaceElevated,
-                            shape: CircleBorder(
-                              side: BorderSide(
-                                color: palette.hairline,
-                                width: 1.2,
-                              ),
-                            ),
-                            elevation: 2,
-                            shadowColor: Colors.black.withValues(
-                              alpha: palette.isDark ? 0.35 : 0.10,
-                            ),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              key: const ValueKey('overview_more_menu_btn'),
-                              onTap: () {
-                                HapticFeedback.selectionClick();
-                                widget.onOpenQuickMenu!();
-                              },
-                              child: Icon(
-                                Icons.more_horiz_rounded,
-                                size: 22,
-                                color: palette.inkPrimary,
-                              ),
+                          child: IconButton(
+                            key: const ValueKey('overview_more_menu_btn'),
+                            tooltip: 'Menu & Settings',
+                            splashRadius: 24,
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              widget.onOpenQuickMenu!();
+                            },
+                            icon: Icon(
+                              Icons.more_horiz_rounded,
+                              size: 24,
+                              color: palette.inkSecondary,
                             ),
                           ),
                         )

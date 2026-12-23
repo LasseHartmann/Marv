@@ -563,7 +563,7 @@ class AiController extends StateNotifier<AiState> {
       panelOpen: openPanelIfClosed ? true : state.panelOpen,
       messages: [...priorMessages, userMsg, assistantPlaceholder],
       isStreaming: true,
-      activeStatus: 'Thinking…',
+      activeStatus: state.settings.marvinMode ? 'Sighing deeply…' : 'Thinking…',
       liveSteps: const [],
     );
 
@@ -603,6 +603,7 @@ class AiController extends StateNotifier<AiState> {
       activeTabUrl: activeTab?.isBlank == true ? null : activeTab?.url,
       customInstructions: state.settings.customInstructions,
       memoryNotes: state.memoryNotes,
+      marvinMode: state.settings.marvinMode,
     );
 
     final cancelToken = CancelToken();

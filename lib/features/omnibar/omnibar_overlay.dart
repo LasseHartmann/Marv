@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../app/theme/marv_theme.dart';
@@ -12,9 +12,11 @@ import '../../core/utils/url_utils.dart';
 import '../../core/widgets/marv_toast.dart';
 import 'omnibar_parser.dart';
 
-/// Bottom-anchored interactive Omnibar overlay for creating new tabs, editing
-/// URLs, invoking Search Bangs, and seeing live Google + local suggestions.
-/// Pops smoothly up from the bottom whenever triggered.
+/// Minimal bottom-anchored Search Overlay:
+/// - Suggestions grow upward right above the bottom search bar (capped at 4)
+/// - Right-side Marvin AI sparkle button built directly into the search pill
+/// - Compact 1-line Copy/Share row only when editing an existing URL
+/// - Zero magnifying glass, zero quick-chip row; tap open backdrop to dismiss
 class OmnibarOverlay extends ConsumerStatefulWidget {
   const OmnibarOverlay({
     super.key,
@@ -33,6 +35,8 @@ class OmnibarOverlay extends ConsumerStatefulWidget {
 
 class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay>
     with SingleTickerProviderStateMixin {
+  static const int _maxSuggestions = 4;
+
   late final TextEditingController _ctrl;
   late final AnimationController _enterCtrl;
   late final Animation<Offset> _slideAnim;
@@ -40,6 +44,7 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay>
   final FocusNode _focusNode = FocusNode();
   Timer? _debounce;
   List<OmnibarSuggestion> _suggestions = const [];
+  bool _hasText = false;
 
   bool get _isNewTabMode =>
       widget.forNewTab || widget.tab == null || widget.tab!.isBlank;
@@ -47,15 +52,15 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay>
   @override
   void initState() {
     super.initState();
-    _ctrl = TextEditingController(
-      text: _isNewTabMode ? '' : widget.tab!.url,
-    );
+    final initialText = _isNewTabMode ? '' : widget.tab!.url;
+    _ctrl = TextEditingController(text: initialText);
+    _hasText = initialText.trim().isNotEmpty;
     _enterCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 190),
+      duration: const Duration(milliseconds: 175),
     );
     _slideAnim = Tween<Offset>(
-      begin: const Offset(0, 0.14),
+      begin: const Offset(0, 0.12),
       end: Offset.zero,
     ).animate(CurvedAnimation(parent: _enterCtrl, curve: Curves.easeOutCubic));
     _fadeAnim = CurvedAnimation(parent: _enterCtrl, curve: Curves.easeOut);
@@ -85,11 +90,17 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay>
   void _onChanged(String value) {
     _debounce?.cancel();
     final trimmed = value.trim();
-    if (trimmed.isEmpty) {
-      setState(() => _suggestions = const []);
+    final nextHasText = trimmed.isNotEmpty;
+    if (nextHasText != _hasText) {
+      setState(() => _hasText = nextHasText);
+    }
+    if (!nextHasText) {
+      if (_suggestions.isNotEmpty) {
+        setState(() => _suggestions = const []);
+      }
       return;
     }
-    _debounce = Timer(const Duration(milliseconds: 120), () {
+    _debounce = Timer(const Duration(milliseconds: 110), () {
       _loadSuggestions(trimmed);
     });
   }
@@ -115,60 +126,73 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay>
               bangPrefix: '!${eng.bang}',
             ),
           );
+          if (list.length >= _maxSuggestions) break;
         }
       }
     }
 
-    for (final t in state.activeSpaceTabs) {
-      if (t.isBlank || (!_isNewTabMode && t.id == widget.tab?.id)) continue;
-      if (t.title.toLowerCase().contains(lower) ||
-          t.url.toLowerCase().contains(lower)) {
-        if (seen.add(t.url.toLowerCase())) {
+    if (list.length < _maxSuggestions) {
+      final openTabs = state.openTabs(useTabGroups: false);
+      for (final t in openTabs) {
+        if (t.isBlank || (!_isNewTabMode && t.id == widget.tab?.id)) continue;
+        if (t.title.toLowerCase().contains(lower) ||
+            t.url.toLowerCase().contains(lower)) {
+          if (seen.add(t.url.toLowerCase())) {
+            list.add(
+              OmnibarSuggestion(
+                kind: SuggestionKind.openTab,
+                title: t.title,
+                subtitle: 'Switch to tab · ${UrlUtils.displayDomain(t.url)}',
+                target: t.url,
+                tabId: t.id,
+              ),
+            );
+            if (list.length >= _maxSuggestions) break;
+          }
+        }
+      }
+    }
+
+    if (list.length < _maxSuggestions) {
+      for (final b in state.bookmarks) {
+        if (b.isFolder) continue;
+        if (b.title.toLowerCase().contains(lower) ||
+            b.url.toLowerCase().contains(lower)) {
+          if (seen.add(b.url.toLowerCase())) {
+            list.add(
+              OmnibarSuggestion(
+                kind: SuggestionKind.bookmark,
+                title: b.title,
+                subtitle: UrlUtils.displayDomain(b.url),
+                target: b.url,
+              ),
+            );
+            if (list.length >= _maxSuggestions) break;
+          }
+        }
+      }
+    }
+
+    if (list.length < _maxSuggestions) {
+      final hist = await browserCtrl.searchHistory(query);
+      for (final h in hist.take(3)) {
+        if (seen.add(h.url.toLowerCase())) {
           list.add(
             OmnibarSuggestion(
-              kind: SuggestionKind.openTab,
-              title: t.title,
-              subtitle: 'Switch to tab · ${UrlUtils.displayDomain(t.url)}',
-              target: t.url,
-              tabId: t.id,
+              kind: SuggestionKind.history,
+              title: h.title,
+              subtitle: UrlUtils.displayDomain(h.url),
+              target: h.url,
             ),
           );
+          if (list.length >= _maxSuggestions) break;
         }
       }
     }
 
-    for (final b in state.bookmarks) {
-      if (b.isFolder) continue;
-      if (b.title.toLowerCase().contains(lower) ||
-          b.url.toLowerCase().contains(lower)) {
-        if (seen.add(b.url.toLowerCase())) {
-          list.add(
-            OmnibarSuggestion(
-              kind: SuggestionKind.bookmark,
-              title: b.title,
-              subtitle: UrlUtils.displayDomain(b.url),
-              target: b.url,
-            ),
-          );
-        }
-      }
-    }
-
-    final hist = await browserCtrl.searchHistory(query);
-    for (final h in hist.take(4)) {
-      if (seen.add(h.url.toLowerCase())) {
-        list.add(
-          OmnibarSuggestion(
-            kind: SuggestionKind.history,
-            title: h.title,
-            subtitle: UrlUtils.displayDomain(h.url),
-            target: h.url,
-          ),
-        );
-      }
-    }
-
-    if (state.appSettings.liveSuggestionsEnabled && !state.isPrivateSpaceActive) {
+    if (list.length < _maxSuggestions &&
+        state.appSettings.liveSuggestionsEnabled &&
+        !state.isPrivateSpaceActive) {
       final web = await suggestSvc.fetchWebSuggestions(
         query: query,
         engine: state.defaultSearchEngine,
@@ -179,16 +203,17 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay>
             OmnibarSuggestion(
               kind: SuggestionKind.webSearch,
               title: w,
-              subtitle: 'Search ${state.defaultSearchEngine.name}',
+              subtitle: state.defaultSearchEngine.name,
               target: w,
             ),
           );
+          if (list.length >= _maxSuggestions) break;
         }
       }
     }
 
     if (mounted && _ctrl.text.trim() == query) {
-      setState(() => _suggestions = list.take(10).toList());
+      setState(() => _suggestions = list.take(_maxSuggestions).toList());
     }
   }
 
@@ -203,26 +228,46 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay>
     widget.onClose();
   }
 
+  void _askMarvin() {
+    final q = _ctrl.text.trim();
+    final isUneditedUrl =
+        !_isNewTabMode && widget.tab != null && q == widget.tab!.url;
+    HapticFeedback.lightImpact();
+    widget.onClose();
+    final aiCtrl = ref.read(aiControllerProvider.notifier);
+    if (q.isNotEmpty && !isUneditedUrl) {
+      aiCtrl.sendPrompt(prompt: q);
+    } else {
+      aiCtrl.openPanel();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = context.marv;
-    final state = ref.watch(browserControllerProvider);
-    final aiAvailable = ref.watch(
-      aiControllerProvider.select(
-        (a) => a.isAvailableForSpace(isPrivateSpace: state.isPrivateSpaceActive),
+    final info = ref.watch(
+      browserControllerProvider.select(
+        (s) => (
+          isPrivate: s.isPrivateSpaceActive,
+          accentValue: s.activeSpace.accentColorValue,
+          engineName: s.defaultSearchEngine.name,
+        ),
       ),
     );
-    final accent = state.isPrivateSpaceActive
-        ? palette.privateAccent
-        : state.activeSpace.accentColor;
-
+    final aiAvailable = ref.watch(
+      aiControllerProvider.select(
+        (a) => a.isAvailableForSpace(isPrivateSpace: info.isPrivate),
+      ),
+    );
+    final accent =
+        info.isPrivate ? palette.privateAccent : Color(info.accentValue);
     final currentTab = widget.tab;
 
     return Positioned.fill(
       child: FadeTransition(
         opacity: _fadeAnim,
         child: Material(
-          color: palette.canvas.withValues(alpha: 0.98),
+          color: palette.canvas.withValues(alpha: 0.96),
           child: SlideTransition(
             position: _slideAnim,
             child: Builder(
@@ -234,53 +279,51 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay>
                     padding: EdgeInsets.only(bottom: keyboardInset),
                     child: Column(
                       children: [
-                        // Current page quick actions (copy / share) — hidden when creating a new tab
-                        if (!_isNewTabMode && currentTab != null)
+                        // Calm open backdrop above — tap anywhere to dismiss
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: widget.onClose,
+                            child: const SizedBox.expand(),
+                          ),
+                        ),
+
+                        // Compact 1-line Copy/Share bar when editing an existing page URL
+                        if (!_isNewTabMode &&
+                            currentTab != null &&
+                            _suggestions.isEmpty)
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                             child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 10,
-                              ),
+                              height: 42,
+                              padding: const EdgeInsets.only(left: 14, right: 4),
                               decoration: BoxDecoration(
                                 color: palette.surfaceElevated,
-                                borderRadius: BorderRadius.circular(16),
+                                borderRadius: BorderRadius.circular(14),
                                 border: Border.all(color: palette.hairline),
                               ),
                               child: Row(
                                 children: [
                                   Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          currentTab.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w600,
-                                            color: palette.inkPrimary,
-                                          ),
-                                        ),
-                                        Text(
-                                          currentTab.url,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: palette.inkMuted,
-                                          ),
-                                        ),
-                                      ],
+                                    child: Text(
+                                      UrlUtils.displayDomain(currentTab.url),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                        color: palette.inkSecondary,
+                                      ),
                                     ),
                                   ),
                                   IconButton(
                                     tooltip: 'Copy URL',
-                                    icon:
-                                        const Icon(Icons.copy_rounded, size: 19),
+                                    visualDensity: VisualDensity.compact,
+                                    icon: Icon(
+                                      Icons.copy_rounded,
+                                      size: 17,
+                                      color: palette.inkSecondary,
+                                    ),
                                     onPressed: () {
                                       Clipboard.setData(
                                         ClipboardData(text: currentTab.url),
@@ -295,8 +338,12 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay>
                                   ),
                                   IconButton(
                                     tooltip: 'Share',
-                                    icon: const Icon(Icons.ios_share_rounded,
-                                        size: 19),
+                                    visualDensity: VisualDensity.compact,
+                                    icon: Icon(
+                                      Icons.ios_share_rounded,
+                                      size: 17,
+                                      color: palette.inkSecondary,
+                                    ),
                                     onPressed: () {
                                       final uri = Uri.tryParse(currentTab.url);
                                       if (uri != null) {
@@ -311,209 +358,227 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay>
                             ),
                           ),
 
-                  // Unified "Ask Marvin" omnibar shortcut (only shown when AI key is configured)
-                  if (aiAvailable && _ctrl.text.trim().isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
-                      child: Material(
-                        color: accent.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(14),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () {
-                            final q = _ctrl.text.trim();
-                            widget.onClose();
-                            ref
-                                .read(aiControllerProvider.notifier)
-                                .sendPrompt(prompt: q);
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 11,
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.auto_awesome_rounded,
-                                  size: 18,
-                                  color: accent,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    'Ask Marvin: "${_ctrl.text.trim()}"',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                      color: palette.inkPrimary,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-
-                  // Suggestions list
-                  Expanded(
-                    child: ListView.separated(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      itemCount: _suggestions.length,
-                      separatorBuilder: (_, _) =>
-                          Divider(height: 1, color: palette.hairline.withValues(alpha: 0.5)),
-                      itemBuilder: (context, index) {
-                        final s = _suggestions[index];
-                        final icon = switch (s.kind) {
-                          SuggestionKind.openTab => Icons.tab_rounded,
-                          SuggestionKind.bookmark => Icons.star_rounded,
-                          SuggestionKind.history => Icons.history_rounded,
-                          SuggestionKind.bang => Icons.bolt_rounded,
-                          SuggestionKind.webSearch => Icons.search_rounded,
-                        };
-                        return ListTile(
-                          dense: true,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          leading: Icon(
-                            icon,
-                            size: 19,
-                            color: s.kind == SuggestionKind.openTab ||
-                                    s.kind == SuggestionKind.bang
-                                ? accent
-                                : palette.inkMuted,
-                          ),
-                          title: Text(
-                            s.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 14.5,
-                              color: palette.inkPrimary,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          subtitle: Text(
-                            s.subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: palette.inkMuted,
-                            ),
-                          ),
-                          onTap: () {
-                            if (s.kind == SuggestionKind.bang) {
-                              _ctrl.text = s.target;
-                              _ctrl.selection = TextSelection.collapsed(
-                                offset: s.target.length,
-                              );
-                              _onChanged(s.target);
-                            } else if (s.kind == SuggestionKind.openTab &&
-                                s.tabId != null) {
-                              ref
-                                  .read(browserControllerProvider.notifier)
-                                  .selectTab(s.tabId!);
-                              widget.onClose();
-                            } else {
-                              _submit(s.target);
-                            }
-                          },
-                        );
-                      },
-                    ),
-                  ),
-
-                  // Bottom-docked Omnibar Input Pill (clean, no magnifying glass or chip strip)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Container(
-                            decoration: BoxDecoration(
+                        // Bottom-up Search Suggestions (max 4, closest match sits right above search bar!)
+                        if (_suggestions.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+                            child: Material(
                               color: palette.surfaceElevated,
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(
-                                color: accent.withValues(alpha: 0.7),
-                                width: 1.2,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(18),
+                                side: BorderSide(color: palette.hairline),
                               ),
-                            ),
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _ctrl,
-                                    focusNode: _focusNode,
-                                    textInputAction: TextInputAction.go,
-                                    keyboardType: TextInputType.url,
-                                    autocorrect: false,
-                                    style: TextStyle(
-                                      fontSize: 15.5,
-                                      color: palette.inkPrimary,
+                              clipBehavior: Clip.antiAlias,
+                              child: ListView.separated(
+                                key: const ValueKey('omnibar_suggestions_list'),
+                                reverse: true,
+                                shrinkWrap: true,
+                                physics: const NeverScrollableScrollPhysics(),
+                                padding: const EdgeInsets.symmetric(vertical: 4),
+                                itemCount: _suggestions.length,
+                                separatorBuilder: (_, _) => Divider(
+                                  height: 1,
+                                  indent: 44,
+                                  color: palette.hairline.withValues(alpha: 0.6),
+                                ),
+                                itemBuilder: (context, index) {
+                                  final s = _suggestions[index];
+                                  final icon = switch (s.kind) {
+                                    SuggestionKind.openTab => Icons.tab_rounded,
+                                    SuggestionKind.bookmark =>
+                                      Icons.star_rounded,
+                                    SuggestionKind.history =>
+                                      Icons.history_rounded,
+                                    SuggestionKind.bang => Icons.bolt_rounded,
+                                    SuggestionKind.webSearch =>
+                                      Icons.north_west_rounded,
+                                  };
+                                  return ListTile(
+                                    dense: true,
+                                    visualDensity: const VisualDensity(
+                                      vertical: -1,
                                     ),
-                                    decoration: InputDecoration(
-                                      hintText:
-                                          'Search ${state.defaultSearchEngine.name} or type URL…',
-                                      border: InputBorder.none,
-                                      enabledBorder: InputBorder.none,
-                                      focusedBorder: InputBorder.none,
-                                      filled: false,
-                                      contentPadding:
-                                          const EdgeInsets.symmetric(
-                                        vertical: 12,
+                                    leading: Icon(
+                                      icon,
+                                      size: 17,
+                                      color: s.kind == SuggestionKind.openTab ||
+                                              s.kind == SuggestionKind.bang
+                                          ? accent
+                                          : palette.inkMuted,
+                                    ),
+                                    title: Text(
+                                      s.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        color: palette.inkPrimary,
+                                        fontWeight: FontWeight.w500,
                                       ),
                                     ),
-                                    onChanged: _onChanged,
-                                    onSubmitted: _submit,
-                                  ),
-                                ),
-                                if (_ctrl.text.isNotEmpty)
-                                  GestureDetector(
+                                    subtitle: s.kind == SuggestionKind.webSearch
+                                        ? null
+                                        : Text(
+                                            s.subtitle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: palette.inkMuted,
+                                            ),
+                                          ),
                                     onTap: () {
-                                      _ctrl.clear();
-                                      setState(() => _suggestions = const []);
+                                      if (s.kind == SuggestionKind.bang) {
+                                        _ctrl.text = s.target;
+                                        _ctrl.selection =
+                                            TextSelection.collapsed(
+                                          offset: s.target.length,
+                                        );
+                                        _onChanged(s.target);
+                                      } else if (s.kind ==
+                                              SuggestionKind.openTab &&
+                                          s.tabId != null) {
+                                        ref
+                                            .read(
+                                              browserControllerProvider
+                                                  .notifier,
+                                            )
+                                            .selectTab(s.tabId!);
+                                        widget.onClose();
+                                      } else {
+                                        _submit(s.target);
+                                      }
                                     },
-                                    child: Icon(
-                                      Icons.cancel_rounded,
-                                      size: 18,
-                                      color: palette.inkMuted,
-                                    ),
-                                  ),
-                              ],
+                                  );
+                                },
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        TextButton(
-                          onPressed: widget.onClose,
-                          child: Text(
-                            'Cancel',
-                            style: TextStyle(
-                              color: palette.inkSecondary,
-                              fontWeight: FontWeight.w500,
-                            ),
+
+                        // Bottom-docked Search Pill (no magnifying glass, right-side Marvin AI button!)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 4, 10, 12),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: palette.surfaceElevated,
+                                    borderRadius: BorderRadius.circular(24),
+                                    border: Border.all(
+                                      color: accent.withValues(alpha: 0.65),
+                                      width: 1.2,
+                                    ),
+                                  ),
+                                  padding: EdgeInsets.only(
+                                    left: 16,
+                                    right: aiAvailable ? 6 : 12,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _ctrl,
+                                          focusNode: _focusNode,
+                                          textInputAction: TextInputAction.go,
+                                          keyboardType: TextInputType.url,
+                                          autocorrect: false,
+                                          style: TextStyle(
+                                            fontSize: 15,
+                                            color: palette.inkPrimary,
+                                          ),
+                                          decoration: InputDecoration(
+                                            hintText:
+                                                'Search ${info.engineName} or enter URL…',
+                                            border: InputBorder.none,
+                                            enabledBorder: InputBorder.none,
+                                            focusedBorder: InputBorder.none,
+                                            filled: false,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                              vertical: 12,
+                                            ),
+                                          ),
+                                          onChanged: _onChanged,
+                                          onSubmitted: _submit,
+                                        ),
+                                      ),
+                                      if (_hasText)
+                                        GestureDetector(
+                                          onTap: () {
+                                            _ctrl.clear();
+                                            setState(() {
+                                              _hasText = false;
+                                              _suggestions = const [];
+                                            });
+                                          },
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 8,
+                                            ),
+                                            child: Icon(
+                                              Icons.cancel_rounded,
+                                              size: 17,
+                                              color: palette.inkMuted,
+                                            ),
+                                          ),
+                                        ),
+                                      if (aiAvailable)
+                                        IconButton(
+                                          key: const ValueKey(
+                                            'omnibar_ask_marvin_btn',
+                                          ),
+                                          tooltip: 'Ask Marvin',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: _askMarvin,
+                                          icon: Container(
+                                            width: 30,
+                                            height: 30,
+                                            decoration: BoxDecoration(
+                                              color: accent.withValues(
+                                                alpha: 0.14,
+                                              ),
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Icon(
+                                              Icons.auto_awesome_rounded,
+                                              size: 17,
+                                              color: accent,
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              TextButton(
+                                onPressed: widget.onClose,
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                  ),
+                                  minimumSize: const Size(0, 42),
+                                ),
+                                child: Text(
+                                  'Cancel',
+                                  style: TextStyle(
+                                    color: palette.inkSecondary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
-                ],
-              ),
-              ),
-            );
-          },
-        ),
-        ),
+                );
+              },
+            ),
+          ),
         ),
       ),
     );

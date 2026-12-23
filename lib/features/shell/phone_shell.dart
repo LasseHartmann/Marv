@@ -75,22 +75,6 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
     super.dispose();
   }
 
-  Future<void> _openOverviewAnimated() async {
-    final ctrl = ref.read(browserControllerProvider.notifier);
-    ctrl.setTabOverviewOpen(true);
-    HapticFeedback.lightImpact();
-    // Kick off non-blocking thumbnail refresh only if none is cached yet
-    final snapPath = ref.read(browserControllerProvider).activeTab?.snapshotPath;
-    if (!ctrl.hasVerifiedSnapshot(snapPath)) {
-      unawaited(ctrl.captureActiveTabSnapshot());
-    }
-    await _overviewCtrl.animateTo(
-      1.0,
-      duration: const Duration(milliseconds: 250),
-      curve: Curves.easeOutCubic,
-    );
-  }
-
   Future<void> _closeOverviewAnimated() async {
     ref.read(browserControllerProvider.notifier).setTabOverviewOpen(false);
     await _overviewCtrl.animateTo(
@@ -286,18 +270,13 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                       inkSecondary: trayMutedInk,
                       hairline: trayHairline,
                       accent: spaceAccent,
-                      tabCount: shell.tabCount,
                       isPrivate: shell.isPrivate,
-                      showAiButton: aiAvailable,
                       isDockedTray: true,
-                      onTapAi: aiCtrl.openPanel,
                       onExpand: () => ctrl.setBottomPillCollapsed(false),
                       onTapAddress: () => ctrl.setOmnibarOpen(true),
-                      onTapShield: widget.onOpenSiteInfo,
                       onTapReload: ctrl.reloadOrStop,
                       onTapNewTab: () =>
                           ctrl.setOmnibarOpen(true, forNewTab: true),
-                      onTapTabs: _openOverviewAnimated,
                     ),
                   ),
                 ),
@@ -606,37 +585,22 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                               ),
                             ),
 
-                            // Right: ••• Quick Menu (Settings, Library, Private Mode)
+                            // Right: Borderless ghost ••• Quick Menu (inconspicuous, 48x48 touch target)
                             SizedBox(
-                              width: 52,
-                              height: 52,
-                              child: Material(
-                                color: palette.surfaceElevated,
-                                shape: CircleBorder(
-                                  side: BorderSide(
-                                    color: palette.hairline,
-                                    width: 1.2,
-                                  ),
-                                ),
-                                elevation: 3,
-                                shadowColor: Colors.black.withValues(
-                                  alpha: palette.isDark ? 0.38 : 0.10,
-                                ),
-                                clipBehavior: Clip.antiAlias,
-                                child: InkWell(
-                                  key: const ValueKey('empty_more_menu_btn'),
-                                  onTap: () {
-                                    HapticFeedback.selectionClick();
-                                    widget.onOpenQuickMenu();
-                                  },
-                                  child: Tooltip(
-                                    message: 'Menu & Settings',
-                                    child: Icon(
-                                      Icons.more_horiz_rounded,
-                                      size: 23,
-                                      color: palette.inkPrimary,
-                                    ),
-                                  ),
+                              width: 48,
+                              height: 48,
+                              child: IconButton(
+                                key: const ValueKey('empty_more_menu_btn'),
+                                tooltip: 'Menu & Settings',
+                                splashRadius: 24,
+                                onPressed: () {
+                                  HapticFeedback.selectionClick();
+                                  widget.onOpenQuickMenu();
+                                },
+                                icon: Icon(
+                                  Icons.more_horiz_rounded,
+                                  size: 24,
+                                  color: palette.inkSecondary,
                                 ),
                               ),
                             ),
@@ -797,17 +761,12 @@ class _FloatingBottomPill extends StatelessWidget {
     required this.inkSecondary,
     required this.hairline,
     required this.accent,
-    required this.tabCount,
     required this.isPrivate,
     required this.isDockedTray,
-    this.showAiButton = false,
-    this.onTapAi,
     required this.onExpand,
     required this.onTapAddress,
-    required this.onTapShield,
     required this.onTapReload,
     required this.onTapNewTab,
-    required this.onTapTabs,
   });
 
   final BrowserTab? tab;
@@ -817,17 +776,12 @@ class _FloatingBottomPill extends StatelessWidget {
   final Color inkSecondary;
   final Color hairline;
   final Color accent;
-  final int tabCount;
   final bool isPrivate;
   final bool isDockedTray;
-  final bool showAiButton;
-  final VoidCallback? onTapAi;
   final VoidCallback onExpand;
   final VoidCallback onTapAddress;
-  final VoidCallback onTapShield;
   final VoidCallback onTapReload;
   final VoidCallback onTapNewTab;
-  final VoidCallback onTapTabs;
 
   @override
   Widget build(BuildContext context) {
@@ -850,13 +804,6 @@ class _FloatingBottomPill extends StatelessWidget {
                 if (isPrivate) ...[
                   Icon(Icons.shield_outlined, size: 12, color: accent),
                   const SizedBox(width: 5),
-                ] else if (tab != null && !tab!.isSecure) ...[
-                  Icon(
-                    Icons.warning_amber_rounded,
-                    size: 12,
-                    color: palette.dangerRed,
-                  ),
-                  const SizedBox(width: 4),
                 ],
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 230),
@@ -883,7 +830,7 @@ class _FloatingBottomPill extends StatelessWidget {
       duration: MarvMotion.tintTransition,
       curve: MarvMotion.calmCurve,
       height: 50,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
+      padding: const EdgeInsets.only(left: 16, right: 6),
       decoration: BoxDecoration(
         color: pillColor,
         borderRadius: BorderRadius.circular(26),
@@ -915,50 +862,28 @@ class _FloatingBottomPill extends StatelessWidget {
       ),
       child: Row(
         children: [
-          if (tab != null && !tab!.isBlank)
-            IconButton(
-              tooltip: 'Site info & Shield',
-              visualDensity: VisualDensity.compact,
-              icon: Icon(
-                tab!.isSecure
-                    ? Icons.verified_user_outlined
-                    : Icons.warning_amber_rounded,
-                size: 19,
-                color: tab!.isSecure ? palette.shieldGreen : palette.dangerRed,
-              ),
-              onPressed: onTapShield,
-            )
-          else
-            const SizedBox(width: 10),
+          if (isPrivate) ...[
+            Icon(Icons.shield_outlined, size: 15, color: accent),
+            const SizedBox(width: 7),
+          ],
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: onTapAddress,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    domain,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w500,
-                      color: tab == null || tab!.isBlank
-                          ? inkSecondary
-                          : inkPrimary,
-                    ),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  domain,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w500,
+                    color: tab == null || tab!.isBlank
+                        ? inkSecondary
+                        : inkPrimary,
                   ),
-                  if (tab != null && !tab!.isBlank && tab!.blockedCount > 0)
-                    Text(
-                      '${tab!.blockedCount} blocked',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: inkSecondary,
-                      ),
-                    ),
-                ],
+                ),
               ),
             ),
           ),
@@ -973,17 +898,6 @@ class _FloatingBottomPill extends StatelessWidget {
               ),
               onPressed: onTapReload,
             ),
-          if (showAiButton && onTapAi != null)
-            IconButton(
-              tooltip: 'Marvin',
-              visualDensity: VisualDensity.compact,
-              icon: Icon(
-                Icons.auto_awesome_rounded,
-                size: 19,
-                color: accent,
-              ),
-              onPressed: onTapAi,
-            ),
           IconButton(
             key: const ValueKey('bottom_new_tab_btn'),
             tooltip: 'New Tab',
@@ -997,31 +911,6 @@ class _FloatingBottomPill extends StatelessWidget {
               HapticFeedback.lightImpact();
               onTapNewTab();
             },
-          ),
-          GestureDetector(
-            key: const ValueKey('tab_counter_pill'),
-            onTap: onTapTabs,
-            child: Container(
-              width: 28,
-              height: 28,
-              margin: const EdgeInsets.only(left: 2, right: 6),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(9),
-                border: Border.all(
-                  color: isPrivate ? accent : inkSecondary,
-                  width: 1.5,
-                ),
-              ),
-              child: Text(
-                tabCount > 99 ? '∞' : '$tabCount',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: isPrivate ? accent : inkPrimary,
-                ),
-              ),
-            ),
           ),
         ],
       ),

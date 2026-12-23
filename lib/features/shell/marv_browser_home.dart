@@ -421,7 +421,7 @@ class _PhoneQuickMenuSheet extends ConsumerWidget {
                   Expanded(
                     child: _MenuTile(
                       icon: Icons.verified_user_outlined,
-                      label: 'Shield & Zoom',
+                      label: 'Site Shield & Zoom',
                       onTap: onOpenSiteInfo,
                     ),
                   ),
@@ -429,7 +429,7 @@ class _PhoneQuickMenuSheet extends ConsumerWidget {
                   Expanded(
                     child: _MenuTile(
                       icon: Icons.bookmark_add_outlined,
-                      label: 'Reading List +',
+                      label: 'Save to Reading List',
                       onTap: () async {
                         Navigator.pop(context);
                         await ctrl.saveFocusedTabToReadingList();
@@ -505,7 +505,7 @@ class _PhoneQuickMenuSheet extends ConsumerWidget {
             const SizedBox(height: 8),
             _MenuTile(
               icon: Icons.tune_rounded,
-              label: 'Settings, Search Engines & Backup',
+              label: 'Settings',
               onTap: onOpenSettings,
             ),
           ],

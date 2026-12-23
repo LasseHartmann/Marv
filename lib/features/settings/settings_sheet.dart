@@ -17,6 +17,7 @@ import '../../core/widgets/marv_sheet_drag_header.dart';
 import '../../core/widgets/marv_toast.dart';
 import '../passwords/passwords_sheet.dart';
 import '../transfer/transfer_sheets.dart';
+import 'tutorial_sheet.dart';
 
 class SettingsSheet extends ConsumerStatefulWidget {
   const SettingsSheet({super.key});
@@ -69,7 +70,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                   child: Row(
                     children: [
                       Text(
-                        'Marv Settings',
+                        'Settings',
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w600,
@@ -101,11 +102,11 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                                 ? palette.accent
                                 : palette.inkMuted,
                           ),
-                          title: const Text('Marvin (BYOK)'),
+                          title: const Text('Marvin AI'),
                           subtitle: Text(
                             ai.isAiEnabled && ai.activeProvider != null
-                                ? 'Active · ${ai.activeProvider!.name} (${ai.activeProvider!.chatModel})'
-                                : 'Off · Add a Gemini, OpenAI, Claude, or custom API key',
+                                ? '${ai.activeProvider!.name} · ${ai.activeProvider!.chatModel}'
+                                : 'Add an API key to enable',
                           ),
                           trailing: const Icon(Icons.chevron_right_rounded),
                           onTap: () {
@@ -114,6 +115,53 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                               isScrollControlled: true,
                               backgroundColor: Colors.transparent,
                               builder: (_) => const AiSettingsSheet(),
+                            );
+                          },
+                        ),
+                        Divider(height: 1, color: palette.hairline),
+                        SwitchListTile.adaptive(
+                          key: const ValueKey('settings_marvin_mode_switch'),
+                          secondary: Icon(
+                            Icons.sentiment_very_dissatisfied_rounded,
+                            color: ai.settings.marvinMode
+                                ? palette.accent
+                                : palette.inkMuted,
+                          ),
+                          title: const Text('Marvin Mode'),
+                          subtitle: const Text(
+                            'Brain the size of a planet, terribly depressed',
+                          ),
+                          value: ai.settings.marvinMode,
+                          onChanged: (v) => ref
+                              .read(aiControllerProvider.notifier)
+                              .updateSettings(
+                                ai.settings.copyWith(marvinMode: v),
+                              ),
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 18),
+                    _SectionTitle('Guide'),
+                    _SettingsCard(
+                      children: [
+                        ListTile(
+                          key: const ValueKey('settings_tutorial_tile'),
+                          leading: Icon(
+                            Icons.auto_stories_outlined,
+                            color: palette.accent,
+                          ),
+                          title: const Text('Gestures & Shortcuts'),
+                          subtitle: const Text(
+                            'Tab gestures, @tabs, /skills, !bangs & logo physics',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            showModalBottomSheet<void>(
+                              context: context,
+                              isScrollControlled: true,
+                              backgroundColor: Colors.transparent,
+                              builder: (_) => const TutorialSheet(),
                             );
                           },
                         ),
@@ -165,7 +213,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                     ),
 
                     const SizedBox(height: 18),
-                    _SectionTitle('Search & Bangs'),
+                    _SectionTitle('Search'),
                     _SettingsCard(
                       children: [
                         ListTile(
@@ -178,10 +226,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                         ),
                         Divider(height: 1, color: palette.hairline),
                         SwitchListTile.adaptive(
-                          title: const Text('Live Search Suggestions'),
-                          subtitle: const Text(
-                            'Show real-time autocomplete from your default search engine',
-                          ),
+                          title: const Text('Live Suggestions'),
                           value: settings.liveSuggestionsEnabled,
                           onChanged: (v) => ctrl.updateAppSettings(
                             settings.copyWith(liveSuggestionsEnabled: v),
@@ -191,14 +236,12 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                     ),
 
                     const SizedBox(height: 18),
-                    _SectionTitle('Privacy & Protection'),
+                    _SectionTitle('Privacy'),
                     _SettingsCard(
                       children: [
                         SwitchListTile.adaptive(
-                          title: const Text('Private Browsing Mode'),
-                          subtitle: const Text(
-                            'Ephemeral session — cookies & history stay off disk',
-                          ),
+                          title: const Text('Private Browsing'),
+                          subtitle: const Text('History & cookies stay off disk'),
                           value: state.isPrivateSpaceActive,
                           onChanged: (v) {
                             ctrl.switchSpace(
@@ -216,7 +259,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                               color: palette.dangerRed,
                             ),
                             title: Text(
-                              'Erase All Private Tabs & Cookies',
+                              'Erase Private Tabs & Cookies',
                               style: TextStyle(color: palette.dangerRed),
                             ),
                             onTap: () async {
@@ -238,9 +281,6 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                             color: palette.accent,
                           ),
                           title: const Text('Saved Passwords'),
-                          subtitle: const Text(
-                            'Hardware-encrypted logins imported from browsers or added manually',
-                          ),
                           trailing: const Icon(Icons.chevron_right_rounded),
                           onTap: () {
                             showModalBottomSheet<void>(
@@ -253,9 +293,9 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                         ),
                         Divider(height: 1, color: palette.hairline),
                         SwitchListTile.adaptive(
-                          title: const Text('Marv Shield (Ad & Tracker Blocker)'),
+                          title: const Text('Marv Shield'),
                           subtitle: Text(
-                            'Blocks ${ref.read(adblockEngineProvider).domainCount}+ tracker & ad domains globally',
+                            'Blocks ${ref.read(adblockEngineProvider).domainCount}+ tracker domains',
                           ),
                           value: settings.adblockGlobalEnabled,
                           onChanged: (v) => ctrl.updateAppSettings(
@@ -264,10 +304,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                         ),
                         Divider(height: 1, color: palette.hairline),
                         SwitchListTile.adaptive(
-                          title: const Text('Biometric Lock for Private Space'),
-                          subtitle: const Text(
-                            'Require Face ID, Touch ID, or Fingerprint when returning to Private Space',
-                          ),
+                          title: const Text('Biometric Lock (Private)'),
                           value: settings.privateBiometricLock,
                           onChanged: (v) async {
                             if (v) {
@@ -296,12 +333,12 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                     _SettingsCard(
                       children: [
                         ListTile(
-                          title: const Text('Default Auto-Archive'),
+                          title: const Text('Auto-Archive'),
                           subtitle: Text(
                             switch (settings.defaultAutoArchiveHours) {
-                              24 => 'Archive untouched tabs after 24 hours',
-                              168 => 'Archive untouched tabs after 7 days',
-                              _ => 'Off — keep tabs open until closed',
+                              24 => 'After 24 hours',
+                              168 => 'After 7 days',
+                              _ => 'Off',
                             },
                           ),
                           trailing: DropdownButton<int>(
@@ -323,7 +360,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                     ),
 
                     const SizedBox(height: 18),
-                    _SectionTitle('Import, Sync & Transfer'),
+                    _SectionTitle('Import & Transfer'),
                     _SettingsCard(
                       children: [
                         ListTile(
@@ -331,9 +368,9 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                             Icons.drive_file_move_outlined,
                             color: palette.accent,
                           ),
-                          title: const Text('Import from Another Browser'),
+                          title: const Text('Import from Browser'),
                           subtitle: const Text(
-                            'Chrome, Safari (.zip/HTML), Firefox, Edge, Brave, Arc, Dia, Bitwarden/1Password CSV',
+                            'Chrome, Safari, Firefox, Edge, CSV or ZIP',
                           ),
                           onTap: () => _handleExternalBrowserImport(context, ref),
                         ),
@@ -343,10 +380,8 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                             Icons.wifi_tethering_rounded,
                             color: palette.accent,
                           ),
-                          title: const Text('Share All Data via Wi-Fi (QR)'),
-                          subtitle: const Text(
-                            'Encrypted local Wi-Fi transfer of tabs, bookmarks, passwords & API keys',
-                          ),
+                          title: const Text('Share All Data via Wi-Fi'),
+                          subtitle: const Text('Encrypted local QR pairing'),
                           onTap: () {
                             showModalBottomSheet<void>(
                               context: context,
@@ -363,10 +398,7 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                               Icons.qr_code_2_rounded,
                               color: palette.accent,
                             ),
-                            title: const Text('Share Marvin API Key via QR'),
-                            subtitle: const Text(
-                              'Instant offline QR code for your configured AI provider key(s)',
-                            ),
+                            title: const Text('Share Marvin Key via QR'),
                             onTap: () {
                               showModalBottomSheet<void>(
                                 context: context,
@@ -384,9 +416,6 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                             color: palette.shieldGreen,
                           ),
                           title: const Text('Receive via QR / Wi-Fi'),
-                          subtitle: const Text(
-                            'Scan a Marvin API Key QR or a Wi-Fi Transfer pairing QR',
-                          ),
                           onTap: () {
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(
@@ -398,19 +427,13 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                         Divider(height: 1, color: palette.hairline),
                         ListTile(
                           leading: const Icon(Icons.upload_file_outlined),
-                          title: const Text('Export JSON Backup'),
-                          subtitle: const Text(
-                            'Save Tab Groups, Favorites, Bookmarks, Reading List & Bangs',
-                          ),
+                          title: const Text('Export Backup'),
                           onTap: () => _showExportBackupDialog(context, ref),
                         ),
                         Divider(height: 1, color: palette.hairline),
                         ListTile(
                           leading: const Icon(Icons.download_for_offline_outlined),
-                          title: const Text('Import JSON Backup'),
-                          subtitle: const Text(
-                            'Restore or merge a .json or encrypted .marvbackup file',
-                          ),
+                          title: const Text('Import Backup'),
                           onTap: () => _handleImportBackup(context, ref),
                         ),
                       ],

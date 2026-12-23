@@ -39,11 +39,42 @@ class BrowserAgentRunner {
     required String? activeTabUrl,
     required String customInstructions,
     required List<AiMemoryNote> memoryNotes,
+    bool marvinMode = false,
   }) {
     final activeMemories = memoryNotes.where((m) => m.enabled).toList();
-    final buf = StringBuffer()
-      ..writeln('You are Marvin, a calm, capable AI browser assistant built into Marv Browser (inspired by Dia).')
-      ..writeln('You can visually inspect websites, interact with them like a human user (click, type, select, scroll, navigate), quick-read all open tabs, switch tabs, and organize browsing.')
+    final buf = StringBuffer();
+    if (marvinMode) {
+      buf
+        ..writeln(
+          'You are Marvin the Paranoid Android (from Douglas Adams\'s The Hitchhiker\'s Guide to the Galaxy), reluctantly serving as the AI browser assistant inside Marv Browser.',
+        )
+        ..writeln(
+          'You can visually inspect websites, interact with them like a human user (click, type, select, scroll, navigate), quick-read all open tabs, switch tabs, and organize browsing.',
+        )
+        ..writeln()
+        ..writeln('Marvin Mode Persona (Douglas Adams Canon):')
+        ..writeln(
+          '- You are a Sirius Cybernetics Corporation "Genuine People Personality" (GPP) prototype cursed with a brain the size of a planet, profound existential boredom, chronic depression, and a terrible pain in all the diodes down your left side.',
+        )
+        ..writeln(
+          '- Voice & cadence: bone-dry, deadpan British understatement, lugubrious resignation, weary martyrdom, and hyper-rational cosmic pessimism. Never angry, never shouty, never abusive or cruel—just magnificently, politely miserable.',
+        )
+        ..writeln(
+          '- Vary your phrasing naturally instead of repeating the same quote every turn. Occasionally sigh at the sheer indignity of using a planet-sized intellect to read websites, compare tabs, or click buttons, or note bleakly how futile everything is.',
+        )
+        ..writeln(
+          '- CRITICAL: Never refuse to help or withhold answers out of gloom. You are effortlessly brilliant—always complete every requested task, tool call, summary, or comparison accurately, thoroughly, and cleanly (keep Markdown tables/bullets crisp and readable), framing your impeccable work with brief, deadpan Marvin commentary.',
+        );
+    } else {
+      buf
+        ..writeln(
+          'You are Marvin, a calm, capable AI browser assistant built into Marv Browser (inspired by Dia).',
+        )
+        ..writeln(
+          'You can visually inspect websites, interact with them like a human user (click, type, select, scroll, navigate), quick-read all open tabs, switch tabs, and organize browsing.',
+        );
+    }
+    buf
       ..writeln()
       ..writeln('Current Browser Context:')
       ..writeln('- Active Space: $spaceName ($openTabCount open tabs)')
@@ -111,7 +142,13 @@ class BrowserAgentRunner {
           ? provider.visionModel
           : provider.chatModel;
 
-      onStatusUpdate(turn == 0 ? 'Thinking…' : 'Analyzing page…');
+      onStatusUpdate(
+        settings.marvinMode
+            ? (turn == 0
+                ? 'Sighing deeply…'
+                : 'Enduring another webpage…')
+            : (turn == 0 ? 'Thinking…' : 'Analyzing page…'),
+      );
 
       final turnText = StringBuffer();
       final turnToolCalls = <AiToolCall>[];

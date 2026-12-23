@@ -1039,6 +1039,7 @@ class MarvDatabase {
       allowInPrivateSpace: map['ai_allow_private'] == 'true',
       maxAgentSteps: int.tryParse(map['ai_max_agent_steps'] ?? '15') ?? 15,
       customInstructions: map['ai_custom_instructions'] ?? '',
+      marvinMode: map['ai_marvin_mode'] == 'true',
     );
   }
 
@@ -1049,6 +1050,7 @@ class MarvDatabase {
       'ai_allow_private': settings.allowInPrivateSpace.toString(),
       'ai_max_agent_steps': settings.maxAgentSteps.toString(),
       'ai_custom_instructions': settings.customInstructions,
+      'ai_marvin_mode': settings.marvinMode.toString(),
     };
     final batch = _db.batch();
     entries.forEach((k, v) {

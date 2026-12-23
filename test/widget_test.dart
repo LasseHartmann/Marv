@@ -363,21 +363,70 @@ void main() {
     await tester.pumpWidget(env.app);
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Open Marvin panel via Riverpod container (e.g. triggered from Ask Marvin / webpage pill)
-    final container = ProviderScope.containerOf(
-      tester.element(find.byType(PhoneShell)),
+    // Open Search Overlay via "+" -> right-side Marvin AI button appears when key is set
+    await tester.tap(find.byKey(const ValueKey('empty_new_tab_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('omnibar_ask_marvin_btn')), findsOneWidget);
+
+    // Typing "!" yields bottom-up suggestions capped at <= 4 items
+    await tester.enterText(find.byType(TextField), '!');
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
     );
-    container.read(aiControllerProvider.notifier).openPanel();
+    await tester.pumpAndSettle();
+    final suggestionTiles = find.descendant(
+      of: find.byKey(const ValueKey('omnibar_suggestions_list')),
+      matching: find.byType(ListTile),
+    );
+    expect(suggestionTiles.evaluate().length, lessThanOrEqualTo(4));
+    expect(suggestionTiles.evaluate().length, greaterThan(0));
+
+    // Clear text and tap right-side AI button inside search bar -> opens clean Marvin sheet!
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('omnibar_ask_marvin_btn')));
     await tester.pump(const Duration(milliseconds: 350));
 
-    expect(find.text('What can Marvin help with?'), findsOneWidget);
-    expect(find.text('/summarize'), findsOneWidget);
-    expect(find.text('/compare'), findsOneWidget);
+    // Ultra-clean Marvin UI: no starter cards, no @ or / buttons, no header tune icon; has ••• menu
+    expect(find.text('Ask Marvin anything'), findsOneWidget);
+    expect(find.text('/summarize'), findsNothing);
+    expect(find.text('/compare'), findsNothing);
+    expect(find.byIcon(Icons.alternate_email_rounded), findsNothing);
+    expect(find.byIcon(Icons.bolt_rounded), findsNothing);
+    expect(find.byIcon(Icons.tune_rounded), findsNothing);
+    expect(find.byKey(const ValueKey('marvin_more_menu_btn')), findsOneWidget);
 
     // Drag Marvin's drag handle downward to dismiss the sheet smoothly
     await tester.fling(find.byType(MarvSheetDragHandle), const Offset(0, 420), 1200);
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('/summarize'), findsNothing);
+    expect(find.text('Ask Marvin anything'), findsNothing);
+
+    // Open ••• Quick Menu -> Settings -> toggle Marvin Mode & open Gestures & Shortcuts tutorial
+    await tester.tap(find.byKey(const ValueKey('empty_more_menu_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+
+    final marvinModeSwitch = find.byKey(const ValueKey('settings_marvin_mode_switch'));
+    expect(marvinModeSwitch, findsOneWidget);
+    await tester.tap(marvinModeSwitch);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 60)),
+    );
+    await tester.pumpAndSettle();
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PhoneShell)),
+    );
+    expect(container.read(aiControllerProvider).settings.marvinMode, isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('settings_tutorial_tile')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Gestures & Shortcuts'), findsAtLeastNWidgets(1));
+    expect(find.text('@tab'), findsOneWidget);
+    expect(find.text('/summarize'), findsOneWidget);
   });
 
   testWidgets(
@@ -403,6 +452,7 @@ void main() {
     expect(find.byType(TabletShell), findsOneWidget);
     expect(find.byTooltip('Split View (⌘⇧S)'), findsOneWidget);
     expect(find.byTooltip('Marvin (⌘E)'), findsOneWidget);
+    expect(find.byIcon(Icons.verified_user_outlined), findsNothing);
 
     await tester.tap(find.byTooltip('Toggle Sidebar (⌘\\)'));
     await tester.pump(const Duration(milliseconds: 350));
@@ -410,6 +460,6 @@ void main() {
 
     await tester.tap(find.byTooltip('Marvin (⌘E)'));
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('What can Marvin help with?'), findsOneWidget);
+    expect(find.text('Ask Marvin anything'), findsOneWidget);
   });
 }
