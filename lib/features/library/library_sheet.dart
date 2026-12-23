@@ -7,6 +7,7 @@ import '../../core/models/browser_models.dart';
 import '../../core/providers.dart';
 import '../../core/utils/url_utils.dart';
 import '../../core/widgets/marv_sheet_drag_header.dart';
+import '../../core/widgets/marv_toast.dart';
 import '../shell/widgets/favicon_badge.dart';
 
 /// Unified Library Sheet: Bookmarks (with folders & Favorites),
@@ -333,8 +334,10 @@ class _ReadingListTabState extends ConsumerState<_ReadingListTab> {
                   onPressed: () async {
                     await ctrl.saveFocusedTabToReadingList();
                     if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Saved current page')),
+                      MarvToast.show(
+                        context,
+                        'Saved current page',
+                        icon: Icons.bookmark_added_rounded,
                       );
                     }
                   },

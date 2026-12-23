@@ -63,5 +63,28 @@ taboola.com
         isFalse,
       );
     });
+
+    test('builds native Android ContentBlocker regex rules cleanly', () {
+      final blockers = engine.buildAndroidContentBlockers(
+        globalEnabled: true,
+        allowedDomains: {'example.com'},
+      );
+      expect(blockers, hasLength(1));
+      final pattern = RegExp(
+        blockers.first.trigger.urlFilter,
+        caseSensitive: false,
+      );
+      expect(pattern.hasMatch('https://ad.doubleclick.net/pixel.js'), isTrue);
+      expect(pattern.hasMatch('http://taboola.com?x=1'), isTrue);
+      expect(pattern.hasMatch('https://example.com/app.js'), isFalse);
+      expect(
+        blockers.first.trigger.unlessTopUrl,
+        containsAll(['https://example.com', 'https://www.example.com']),
+      );
+      expect(
+        engine.buildAndroidContentBlockers(globalEnabled: false),
+        isEmpty,
+      );
+    });
   });
 }

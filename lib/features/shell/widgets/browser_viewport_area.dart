@@ -276,6 +276,7 @@ class BrowserViewportArea extends ConsumerWidget {
               key: ValueKey('wv_${tabId}_$hostIdentity'),
               tabId: tabId,
               keepAlive: keepAlive,
+              enableScrollChromeMinimize: allowSplitView,
             ),
           ),
         ),

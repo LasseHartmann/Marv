@@ -104,6 +104,17 @@ class BrowserState {
       .where((t) => t.spaceId == activeSpaceId && !t.isArchived)
       .toList();
 
+  /// Open tabs visible for the current device form factor.
+  /// On Tablet/iPad (or in Private mode), tabs are scoped to `activeSpaceId`.
+  /// On Phone (Android & iPhone), Tab Groups are disabled so all non-private
+  /// open tabs are shown in one unified deck.
+  List<BrowserTab> openTabs({required bool useTabGroups}) {
+    if (useTabGroups || isPrivateSpaceActive) {
+      return activeSpaceTabs;
+    }
+    return tabs.where((t) => !t.isPrivate && !t.isArchived).toList();
+  }
+
   List<BrowserTab> get archivedTabs =>
       tabs.where((t) => t.isArchived && !t.isPrivate).toList();
 
@@ -262,10 +273,40 @@ class BrowserController extends StateNotifier<BrowserState> {
   /// displays their cached snapshot thumbnail until painted.
   final Set<String> _hibernatedTabIds = <String>{};
 
+  /// In-memory cache of snapshot file paths known to exist on disk so widget
+  /// builds NEVER call synchronous `File.existsSync()` on the UI thread!
+  final Set<String> _verifiedSnapshotPaths = <String>{};
+
+  /// Per-tab thumbnail capture cooldown & idle timers so we never stall GPU
+  /// with repeated screenshots.
+  final Map<String, int> _lastThumbCaptureMs = <String, int>{};
+  final Map<String, Timer> _idleThumbTimers = <String, Timer>{};
+
+  /// Live scroll offsets kept out of Riverpod state (zero UI rebuilds on scroll).
+  final Map<String, int> _liveScrollY = <String, int>{};
+
+  /// Serialized background SQLite write chain so optimistic UI updates stay
+  /// instant (0ms) while disk writes remain strictly ordered.
+  Future<void> _dbWriteChain = Future<void>.value();
+
   StreamSubscription<String>? _incomingUrlSub;
   static const _uuid = Uuid();
 
   BrowserState get currentState => state;
+
+  /// Non-blocking check used by Window Deck cards instead of `File.existsSync()`.
+  bool hasVerifiedSnapshot(String? path) =>
+      path != null && path.isNotEmpty && _verifiedSnapshotPaths.contains(path);
+
+  Future<void> _enqueueDbWrite(Future<void> Function() op) {
+    final next = _dbWriteChain.then((_) async {
+      try {
+        await op();
+      } catch (_) {}
+    });
+    _dbWriteChain = next;
+    return next;
+  }
 
   MarvPageSession? sessionFor(String? tabId) =>
       tabId == null ? null : _sessions[tabId];
@@ -332,6 +373,17 @@ class BrowserController extends StateNotifier<BrowserState> {
     _hibernatedTabIds
       ..clear()
       ..addAll(tabs.where((t) => !t.isBlank).map((t) => t.id));
+
+    // Pre-verify existing snapshot files asynchronously off the UI paint path
+    _verifiedSnapshotPaths.clear();
+    for (final t in tabs) {
+      final snap = t.snapshotPath;
+      if (snap != null && snap.isNotEmpty) {
+        if (await File(snap).exists()) {
+          _verifiedSnapshotPaths.add(snap);
+        }
+      }
+    }
 
     _syncPoolPins(activeTabId, null, tabsOverride: tabs);
     if (activeTabId != null) {
@@ -500,9 +552,7 @@ class BrowserController extends StateNotifier<BrowserState> {
       orElse: () => state.activeSpace,
     );
 
-    await _captureScrollOffsetForTab(state.activeTabId);
-    await _captureThumbnailForTab(state.activeTabId);
-
+    final prevActiveId = state.activeTabId;
     final tabs = List<BrowserTab>.from(state.tabs);
     final spaceTabs =
         tabs.where((t) => t.spaceId == spaceId && !t.isArchived).toList();
@@ -513,19 +563,18 @@ class BrowserController extends StateNotifier<BrowserState> {
     }
 
     _syncPoolPins(nextTabId, null, tabsOverride: tabs);
+    List<EvictedPoolTab> evicted = const [];
     if (nextTabId != null) {
       final nextTab = tabs.firstWhere((t) => t.id == nextTabId);
       if (!nextTab.isBlank) {
-        final evicted = _pool.touch(nextTabId);
-        await _handleEvictions(evicted);
+        evicted = _pool.touch(nextTabId);
       }
     }
-
-    await _osBridge.setSecureFlag(targetSpace.isPrivate);
 
     final shouldLock =
         targetSpace.isPrivate && state.appSettings.privateBiometricLock;
 
+    // Optimistic 0ms UI update first!
     state = state.copyWith(
       activeSpaceId: spaceId,
       tabs: tabs,
@@ -539,6 +588,15 @@ class BrowserController extends StateNotifier<BrowserState> {
       bottomPillCollapsed: false,
       tabletChromeMinimized: false,
     );
+
+    unawaited(_osBridge.setSecureFlag(targetSpace.isPrivate));
+    if (prevActiveId != null) {
+      unawaited(_captureScrollOffsetForTab(prevActiveId));
+      unawaited(_captureThumbnailForTab(prevActiveId));
+    }
+    if (evicted.isNotEmpty) {
+      unawaited(_handleEvictions(evicted));
+    }
   }
 
   Future<BrowserSpace> createSpace({
@@ -644,16 +702,15 @@ class BrowserController extends StateNotifier<BrowserState> {
       isPrivate: targetSpace.isPrivate,
     );
 
-    if (!tab.isPrivate) {
-      await _db.upsertTab(tab);
-    }
-
     final tabs = [...state.tabs, tab];
+    List<EvictedPoolTab> evicted = const [];
+    final prevActiveId = state.activeTabId;
+
+    // Optimistic 0ms UI update BEFORE touching SQLite or WebView snapshots!
     if (inSplitSecondary) {
       _syncPoolPins(state.activeTabId, tab.id, tabsOverride: tabs);
       if (!tab.isBlank) {
-        final evicted = _pool.touch(tab.id);
-        await _handleEvictions(evicted);
+        evicted = _pool.touch(tab.id);
       }
       state = state.copyWith(
         tabs: tabs,
@@ -661,19 +718,10 @@ class BrowserController extends StateNotifier<BrowserState> {
         splitFocusedSecondary: true,
         hotTabIds: _pool.mountedTabIds,
       );
-      return tab;
-    }
-
-    if (switchToTab) {
-      final prevActiveId = state.activeTabId;
-      if (prevActiveId != null && !state.tabOverviewOpen) {
-        unawaited(_captureScrollOffsetForTab(prevActiveId));
-        unawaited(_captureThumbnailForTab(prevActiveId));
-      }
+    } else if (switchToTab) {
       _syncPoolPins(tab.id, state.splitSecondaryTabId, tabsOverride: tabs);
       if (!tab.isBlank) {
-        final evicted = _pool.touch(tab.id);
-        await _handleEvictions(evicted);
+        evicted = _pool.touch(tab.id);
       }
       state = state.copyWith(
         activeSpaceId: targetSpaceId,
@@ -684,8 +732,19 @@ class BrowserController extends StateNotifier<BrowserState> {
         bottomPillCollapsed: false,
         findInPageOpen: false,
       );
+      if (prevActiveId != null && !state.tabOverviewOpen) {
+        unawaited(_captureScrollOffsetForTab(prevActiveId));
+        unawaited(_captureThumbnailForTab(prevActiveId));
+      }
     } else {
       state = state.copyWith(tabs: tabs);
+    }
+
+    if (evicted.isNotEmpty) {
+      unawaited(_handleEvictions(evicted));
+    }
+    if (!tab.isPrivate) {
+      await _enqueueDbWrite(() => _db.upsertTab(tab));
     }
     return tab;
   }
@@ -704,19 +763,19 @@ class BrowserController extends StateNotifier<BrowserState> {
       lastActiveAt: now,
       updatedAt: now,
     );
-    if (!updatedTab.isPrivate) await _db.upsertTab(updatedTab);
 
     final updatedTabs = [
       for (final t in state.tabs)
         if (t.id == tabId) updatedTab else t,
     ];
 
+    List<EvictedPoolTab> evicted = const [];
+
     if (inSecondaryPane) {
       if (tabId == state.activeTabId) return;
       _syncPoolPins(state.activeTabId, tabId, tabsOverride: updatedTabs);
       if (!updatedTab.isBlank) {
-        final evicted = _pool.touch(tabId);
-        await _handleEvictions(evicted);
+        evicted = _pool.touch(tabId);
       }
       state = state.copyWith(
         tabs: updatedTabs,
@@ -724,55 +783,64 @@ class BrowserController extends StateNotifier<BrowserState> {
         splitFocusedSecondary: true,
         hotTabIds: _pool.mountedTabIds,
       );
-      return;
+    } else {
+      final prevActiveId = state.activeTabId;
+      final clearSplit = state.splitSecondaryTabId == tabId;
+      _syncPoolPins(
+        tabId,
+        clearSplit ? null : state.splitSecondaryTabId,
+        tabsOverride: updatedTabs,
+      );
+      if (!updatedTab.isBlank) {
+        evicted = _pool.touch(tabId);
+      }
+
+      final targetSpace = state.spaces.firstWhere(
+        (s) => s.id == tab.spaceId,
+        orElse: () => state.activeSpace,
+      );
+
+      // Optimistic 0ms tab switch first — never block UI on SQLite or platform calls!
+      state = state.copyWith(
+        activeSpaceId: tab.spaceId,
+        tabs: updatedTabs,
+        activeTabId: tabId,
+        clearSplitSecondary: clearSplit,
+        splitFocusedSecondary: false,
+        hotTabIds: _pool.mountedTabIds,
+        bottomPillCollapsed:
+            preserveCollapsed ? state.bottomPillCollapsed : false,
+        findInPageOpen: false,
+      );
+
+      unawaited(_osBridge.setSecureFlag(targetSpace.isPrivate));
+      if (prevActiveId != null &&
+          prevActiveId != tabId &&
+          !state.tabOverviewOpen) {
+        unawaited(_captureScrollOffsetForTab(prevActiveId));
+        unawaited(_captureThumbnailForTab(prevActiveId));
+      }
     }
 
-    final prevActiveId = state.activeTabId;
-    if (prevActiveId != null &&
-        prevActiveId != tabId &&
-        !state.tabOverviewOpen) {
-      unawaited(_captureScrollOffsetForTab(prevActiveId));
-      unawaited(_captureThumbnailForTab(prevActiveId));
+    if (evicted.isNotEmpty) {
+      unawaited(_handleEvictions(evicted));
     }
-
-    final clearSplit = state.splitSecondaryTabId == tabId;
-    _syncPoolPins(
-      tabId,
-      clearSplit ? null : state.splitSecondaryTabId,
-      tabsOverride: updatedTabs,
-    );
-    if (!updatedTab.isBlank) {
-      final evicted = _pool.touch(tabId);
-      await _handleEvictions(evicted);
+    if (!updatedTab.isPrivate) {
+      await _enqueueDbWrite(() => _db.upsertTab(updatedTab));
     }
-
-    final targetSpace = state.spaces.firstWhere(
-      (s) => s.id == tab.spaceId,
-      orElse: () => state.activeSpace,
-    );
-    await _osBridge.setSecureFlag(targetSpace.isPrivate);
-
-    state = state.copyWith(
-      activeSpaceId: tab.spaceId,
-      tabs: updatedTabs,
-      activeTabId: tabId,
-      clearSplitSecondary: clearSplit,
-      splitFocusedSecondary: false,
-      hotTabIds: _pool.mountedTabIds,
-      bottomPillCollapsed:
-          preserveCollapsed ? state.bottomPillCollapsed : false,
-      findInPageOpen: false,
-    );
   }
 
-  Future<void> switchAdjacentTab(int delta) async {
-    final spaceTabs = state.activeSpaceTabs;
-    if (spaceTabs.length <= 1 || state.activeTabId == null) return;
-    final idx = spaceTabs.indexWhere((t) => t.id == state.activeTabId);
+  Future<void> switchAdjacentTab(
+    int delta, {
+    bool acrossAllNonPrivateGroups = false,
+  }) async {
+    final visibleTabs = state.openTabs(useTabGroups: !acrossAllNonPrivateGroups);
+    if (visibleTabs.length <= 1 || state.activeTabId == null) return;
+    final idx = visibleTabs.indexWhere((t) => t.id == state.activeTabId);
     if (idx == -1) return;
-    final nextIdx = (idx + delta).clamp(0, spaceTabs.length - 1);
+    final nextIdx = (idx + delta).clamp(0, visibleTabs.length - 1);
     if (nextIdx != idx) {
-      await selectTab(spaceTabs[nextIdx].id, preserveCollapsed: true);
+      await selectTab(visibleTabs[nextIdx].id, preserveCollapsed: true);
     }
   }
 
@@ -782,18 +850,20 @@ class BrowserController extends StateNotifier<BrowserState> {
     await selectTab(spaceTabs[zeroBasedIndex].id);
   }
 
-  Future<BrowserTab?> closeTab(String tabId) async {
+  Future<BrowserTab?> closeTab(
+    String tabId, {
+    bool fallBackAcrossNonPrivateGroups = false,
+  }) async {
     final tab = state.tabById(tabId);
     if (tab == null) return null;
 
+    _idleThumbTimers.remove(tabId)?.cancel();
+    _lastThumbCaptureMs.remove(tabId);
+    _liveScrollY.remove(tabId);
     final removedPool = _pool.remove(tabId);
     _sessions.remove(tabId);
     _hibernatedTabIds.remove(tabId);
     _tabCache?.remove(tabId);
-    await _disposeKeepAlive(removedPool?.keepAlive);
-    if (!tab.isPrivate) {
-      await _db.deleteTab(tabId);
-    }
 
     final closedStack = tab.isPrivate || tab.isBlank
         ? state.recentlyClosedTabs
@@ -802,33 +872,44 @@ class BrowserController extends StateNotifier<BrowserState> {
     var remaining = state.tabs.where((t) => t.id != tabId).toList();
     String? nextActiveId = state.activeTabId;
     String? nextSplitId = state.splitSecondaryTabId;
+    String nextSpaceId = state.activeSpaceId;
+    List<EvictedPoolTab> evicted = const [];
 
     if (nextSplitId == tabId) {
       nextSplitId = null;
     }
 
     if (nextActiveId == tabId) {
-      final sameSpace = remaining
+      var candidates = remaining
           .where((t) => t.spaceId == tab.spaceId && !t.isArchived)
           .toList();
-      if (sameSpace.isEmpty) {
+      if (candidates.isEmpty &&
+          fallBackAcrossNonPrivateGroups &&
+          !tab.isPrivate) {
+        candidates = remaining
+            .where((t) => !t.isPrivate && !t.isArchived)
+            .toList();
+      }
+      if (candidates.isEmpty) {
         nextActiveId = null;
         _syncPoolPins(null, nextSplitId, tabsOverride: remaining);
       } else {
-        sameSpace.sort((a, b) => b.lastActiveAt.compareTo(a.lastActiveAt));
-        nextActiveId = sameSpace.first.id;
+        candidates.sort((a, b) => b.lastActiveAt.compareTo(a.lastActiveAt));
+        nextActiveId = candidates.first.id;
         final nextTabModel = remaining.firstWhere((t) => t.id == nextActiveId);
+        nextSpaceId = nextTabModel.spaceId;
         _syncPoolPins(nextActiveId, nextSplitId, tabsOverride: remaining);
         if (!nextTabModel.isBlank) {
-          final evicted = _pool.touch(nextActiveId);
-          await _handleEvictions(evicted);
+          evicted = _pool.touch(nextActiveId);
         }
       }
     } else {
       _syncPoolPins(nextActiveId, nextSplitId, tabsOverride: remaining);
     }
 
+    // Optimistic 0ms UI update first — close is instantaneous!
     state = state.copyWith(
+      activeSpaceId: nextSpaceId,
       tabs: remaining,
       activeTabId: nextActiveId,
       clearActiveTab: nextActiveId == null,
@@ -840,6 +921,14 @@ class BrowserController extends StateNotifier<BrowserState> {
       recentlyClosedTabs: closedStack,
       findInPageOpen: false,
     );
+
+    unawaited(_disposeKeepAlive(removedPool?.keepAlive));
+    if (evicted.isNotEmpty) {
+      unawaited(_handleEvictions(evicted));
+    }
+    if (!tab.isPrivate) {
+      await _enqueueDbWrite(() => _db.deleteTab(tabId));
+    }
     return tab;
   }
 
@@ -901,7 +990,6 @@ class BrowserController extends StateNotifier<BrowserState> {
       isPinned: !tab.isPinned,
       updatedAt: DateTime.now().millisecondsSinceEpoch,
     );
-    if (!updated.isPrivate) await _db.upsertTab(updated);
     final nextTabs = [
       for (final t in state.tabs)
         if (t.id == tabId) updated else t,
@@ -912,6 +1000,9 @@ class BrowserController extends StateNotifier<BrowserState> {
       tabsOverride: nextTabs,
     );
     state = state.copyWith(tabs: nextTabs);
+    if (!updated.isPrivate) {
+      await _enqueueDbWrite(() => _db.upsertTab(updated));
+    }
   }
 
   Future<void> clearArchivedTabs() async {
@@ -1127,11 +1218,21 @@ class BrowserController extends StateNotifier<BrowserState> {
   }
 
   Future<void> onWebViewProgress(String tabId, int progress) async {
+    final tab = state.tabById(tabId);
+    if (tab == null) return;
+    final nextProgress = (progress / 100.0).clamp(0.0, 1.0);
+    final nextLoading = progress < 100;
+    // Quantize intermediate progress ticks to avoid redundant Riverpod rebuilds
+    if (tab.isLoading == nextLoading &&
+        nextProgress < 1.0 &&
+        (nextProgress - tab.progress).abs() < 0.08) {
+      return;
+    }
     await _updateTab(
       tabId,
       (t) => t.copyWith(
-        progress: (progress / 100.0).clamp(0.0, 1.0),
-        isLoading: progress < 100,
+        progress: nextProgress,
+        isLoading: nextLoading,
       ),
       persist: false,
     );
@@ -1169,20 +1270,37 @@ class BrowserController extends StateNotifier<BrowserState> {
     final host = UrlUtils.extractHost(url);
     final zoom = state.zoomForHost(host);
     if ((zoom - 1.0).abs() > 0.01) {
-      await _sessions[tabId]?.applyTextZoom(zoom);
+      unawaited(_sessions[tabId]?.applyTextZoom(zoom));
     }
 
-    // Record visit in History and warm Quick-Read cache (never for Private Space)
+    // Record visit in History, warm Quick-Read cache, and schedule a lazy
+    // background thumbnail capture so Window Deck cards are pre-rendered!
     if (!tab.isPrivate) {
-      await _db.recordVisit(
-        url: url,
-        title: resolvedTitle,
-        faviconUrl: state.tabById(tabId)?.faviconUrl,
+      unawaited(
+        _enqueueDbWrite(
+          () => _db.recordVisit(
+            url: url,
+            title: resolvedTitle,
+            faviconUrl: state.tabById(tabId)?.faviconUrl,
+          ),
+        ),
       );
       if (_tabCache != null) {
         unawaited(_warmTabContentCache(tabId, resolvedTitle, url));
       }
+      _scheduleIdleThumbnail(tabId);
     }
+  }
+
+  void _scheduleIdleThumbnail(String tabId) {
+    _idleThumbTimers.remove(tabId)?.cancel();
+    _idleThumbTimers[tabId] = Timer(const Duration(milliseconds: 550), () {
+      _idleThumbTimers.remove(tabId);
+      if (!mounted || state.activeTabId != tabId || state.tabOverviewOpen) {
+        return;
+      }
+      unawaited(_captureThumbnailForTab(tabId, force: true));
+    });
   }
 
   Future<void> _warmTabContentCache(
@@ -1244,19 +1362,25 @@ class BrowserController extends StateNotifier<BrowserState> {
       case 'scroll':
         if (tabId != state.activeTabId) return;
         final y = (payload['y'] as num? ?? 0).round();
-        final delta = (payload['delta'] as num? ?? 0).toDouble();
-        final atTop = payload['atTop'] == true || y <= 12;
-        await _updateTab(tabId, (t) => t.copyWith(scrollY: y), persist: false);
-        // Safari-style scroll-minimize for iPad top chrome ONLY
-        // (Phone bottom pill stays strictly pull-only).
-        if (atTop || delta < -14) {
-          setTabletChromeMinimized(false);
-        } else if (y > 54 && delta > 12) {
-          setTabletChromeMinimized(true);
+        // Keep live scrollY out of Riverpod state (zero UI rebuilds while scrolling!)
+        _liveScrollY[tabId] = y;
+        final minimize = payload['minimize'];
+        if (minimize is bool) {
+          setTabletChromeMinimized(minimize);
+        } else {
+          final delta = (payload['delta'] as num? ?? 0).toDouble();
+          final atTop = payload['atTop'] == true || y <= 12;
+          if (atTop || delta < -14) {
+            setTabletChromeMinimized(false);
+          } else if (y > 54 && delta > 12) {
+            setTabletChromeMinimized(true);
+          }
         }
       case 'selection':
         final text = payload['text'] as String? ?? '';
-        state = state.copyWith(activeSelectionText: text);
+        if (text != state.activeSelectionText) {
+          state = state.copyWith(activeSelectionText: text);
+        }
     }
   }
 
@@ -1359,15 +1483,21 @@ class BrowserController extends StateNotifier<BrowserState> {
     final nextMap = {...state.siteSettings, lower: updated};
     state = state.copyWith(siteSettings: nextMap);
 
-    // Sync iOS content blockers dynamically on active session & reload
-    if (Platform.isIOS) {
-      final blockers = _adblock.buildIosContentBlockers(
-        globalEnabled: state.appSettings.adblockGlobalEnabled,
-        allowedDomains: nextMap.values
-            .where((s) => !s.adblockEnabled)
-            .map((s) => s.domain)
-            .toSet(),
-      );
+    // Sync native content blockers dynamically on active session (iOS & Android) & reload
+    if (Platform.isIOS || Platform.isAndroid) {
+      final allowed = nextMap.values
+          .where((s) => !s.adblockEnabled)
+          .map((s) => s.domain)
+          .toSet();
+      final blockers = Platform.isIOS
+          ? _adblock.buildIosContentBlockers(
+              globalEnabled: state.appSettings.adblockGlobalEnabled,
+              allowedDomains: allowed,
+            )
+          : _adblock.buildAndroidContentBlockers(
+              globalEnabled: state.appSettings.adblockGlobalEnabled,
+              allowedDomains: allowed,
+            );
       await focusedSession?.webViewController.setSettings(
         settings: InAppWebViewSettings(contentBlockers: blockers),
       );
@@ -1576,13 +1706,27 @@ class BrowserController extends StateNotifier<BrowserState> {
     }
   }
 
-  Future<void> _captureThumbnailForTab(String? tabId) async {
+  Future<void> _captureThumbnailForTab(
+    String? tabId, {
+    bool force = false,
+  }) async {
     if (!mounted || tabId == null) return;
     final tab = state.tabById(tabId);
     if (tab == null || tab.isBlank || tab.isPrivate) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final last = _lastThumbCaptureMs[tabId] ?? 0;
+    if (!force &&
+        hasVerifiedSnapshot(tab.snapshotPath) &&
+        now - last < 8000) {
+      return;
+    }
+    _lastThumbCaptureMs[tabId] = now;
     final path = await _sessions[tabId]?.captureThumbnailToFile();
     if (!mounted) return;
     if (path != null) {
+      _verifiedSnapshotPaths.add(path);
+      // Evict stale Flutter image cache entry for this tab's thumbnail file
+      FileImage(File(path)).evict();
       await _updateTab(tabId, (t) => t.copyWith(snapshotPath: path));
     }
   }
@@ -1605,13 +1749,18 @@ class BrowserController extends StateNotifier<BrowserState> {
     ];
     state = state.copyWith(tabs: nextTabs);
     if (persist && updated != null && !updated.isPrivate) {
-      await _db.upsertTab(updated);
+      final toSave = updated;
+      await _enqueueDbWrite(() => _db.upsertTab(toSave));
     }
   }
 
   @override
   void dispose() {
     _incomingUrlSub?.cancel();
+    for (final t in _idleThumbTimers.values) {
+      t.cancel();
+    }
+    _idleThumbTimers.clear();
     final remaining = _pool.removeAll(_pool.mountedTabIds.toList());
     for (final entry in remaining) {
       unawaited(_disposeKeepAlive(entry.keepAlive));

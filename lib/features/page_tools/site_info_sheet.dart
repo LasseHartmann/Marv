@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../app/theme/marv_theme.dart';
 import '../../core/providers.dart';
 import '../../core/utils/url_utils.dart';
+import '../../core/widgets/marv_toast.dart';
 
 /// Site Info, Marv Shield per-site Adblock toggle, Zoom & Desktop Mode sheet.
 class SiteInfoSheet extends ConsumerWidget {
@@ -107,9 +108,7 @@ class SiteInfoSheet extends ConsumerWidget {
                   onPressed: () {
                     Clipboard.setData(ClipboardData(text: tab.url));
                     Navigator.pop(context);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Link copied')),
-                    );
+                    MarvToast.show(context, 'Link copied', icon: Icons.check_rounded);
                   },
                 ),
               ],
@@ -269,8 +268,10 @@ class SiteInfoSheet extends ConsumerWidget {
                     await ctrl.toggleBookmarkForFocusedTab(asFavorite: true);
                     if (context.mounted) {
                       Navigator.pop(context);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Pinned to Space Favorites')),
+                      MarvToast.show(
+                        context,
+                        'Pinned to Favorites',
+                        icon: Icons.star_rounded,
                       );
                     }
                   },
@@ -282,8 +283,10 @@ class SiteInfoSheet extends ConsumerWidget {
                     await ctrl.saveFocusedTabToReadingList();
                     if (context.mounted) {
                       Navigator.pop(context);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Saved to Reading List')),
+                      MarvToast.show(
+                        context,
+                        'Saved to Reading List',
+                        icon: Icons.bookmark_added_rounded,
                       );
                     }
                   },

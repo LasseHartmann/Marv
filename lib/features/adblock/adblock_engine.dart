@@ -12,6 +12,8 @@ class AdblockEngine {
 
   final Set<String> _blockedDomains = <String>{};
   List<Map<String, dynamic>> _rawIosRules = const [];
+  String? _cachedAndroidKey;
+  List<ContentBlocker> _cachedAndroidBlockers = const [];
   bool _loaded = false;
 
   static const String cosmeticHideCss = '''
@@ -56,6 +58,8 @@ ins.adsbygoogle,
   /// Directly loads domain list from text (used by assets and unit tests).
   void loadDomainsFromString(String raw) {
     _blockedDomains.clear();
+    _cachedAndroidKey = null;
+    _cachedAndroidBlockers = const [];
     for (final line in raw.split('\n')) {
       final trimmed = line.trim().toLowerCase();
       if (trimmed.isEmpty || trimmed.startsWith('#')) continue;
@@ -128,6 +132,64 @@ ins.adsbygoogle,
         );
       } catch (_) {}
     }
+    return blockers;
+  }
+
+  /// Builds compact native Android [ContentBlocker] rules executed inside
+  /// Chromium's Java IO thread (zero Dart UI-thread round-trips!).
+  /// Chunks domains into small compiled regex patterns (~45 domains/rule) and
+  /// omits `loadType`/`ifTopUrl` when [allowedDomains] is empty so Android
+  /// never stalls on a main-thread `CountDownLatch`.
+  List<ContentBlocker> buildAndroidContentBlockers({
+    required bool globalEnabled,
+    Set<String> allowedDomains = const {},
+  }) {
+    if (!globalEnabled || _blockedDomains.isEmpty) return const [];
+
+    final sortedAllowed = allowedDomains
+        .map((d) => d.trim().toLowerCase())
+        .where((d) => d.isNotEmpty)
+        .toList()
+      ..sort();
+    final cacheKey = '${_blockedDomains.length}|${sortedAllowed.join(",")}';
+    if (_cachedAndroidKey == cacheKey) {
+      return _cachedAndroidBlockers;
+    }
+
+    final unlessTopUrls = <String>[
+      for (final d in sortedAllowed) ...[
+        'https://$d',
+        'http://$d',
+        'https://www.$d',
+        'http://www.$d',
+      ],
+    ];
+
+    final domains = _blockedDomains.toList()..sort();
+    const chunkSize = 45;
+    final blockers = <ContentBlocker>[];
+
+    for (var i = 0; i < domains.length; i += chunkSize) {
+      final slice = domains.sublist(
+        i,
+        (i + chunkSize > domains.length) ? domains.length : i + chunkSize,
+      );
+      final escaped = slice.map(RegExp.escape).join('|');
+      final pattern = '^https?://([^/]*\\.)?($escaped)(?:[:/?#].*)?\$';
+      blockers.add(
+        ContentBlocker(
+          trigger: ContentBlockerTrigger(
+            urlFilter: pattern,
+            urlFilterIsCaseSensitive: false,
+            unlessTopUrl: unlessTopUrls,
+          ),
+          action: ContentBlockerAction(type: ContentBlockerActionType.BLOCK),
+        ),
+      );
+    }
+
+    _cachedAndroidKey = cacheKey;
+    _cachedAndroidBlockers = blockers;
     return blockers;
   }
 

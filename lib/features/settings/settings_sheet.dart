@@ -14,6 +14,7 @@ import '../../core/database/marv_database.dart';
 import '../../core/models/browser_models.dart';
 import '../../core/providers.dart';
 import '../../core/widgets/marv_sheet_drag_header.dart';
+import '../../core/widgets/marv_toast.dart';
 import '../passwords/passwords_sheet.dart';
 import '../transfer/transfer_sheets.dart';
 
@@ -221,10 +222,10 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                             onTap: () async {
                               await ctrl.closeAllPrivateTabs();
                               if (context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text('Cleared all Private tabs & cookies'),
-                                  ),
+                                MarvToast.show(
+                                  context,
+                                  'Cleared all Private tabs & cookies',
+                                  icon: Icons.shield_outlined,
                                 );
                               }
                             },
@@ -274,12 +275,10 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                                   .read(osBridgeProvider)
                                   .canUseBiometrics();
                               if (!canBio && context.mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    content: Text(
-                                      'Biometrics unavailable on this device',
-                                    ),
-                                  ),
+                                MarvToast.show(
+                                  context,
+                                  'Biometrics unavailable on this device',
+                                  icon: Icons.fingerprint_rounded,
                                 );
                                 return;
                               }
@@ -702,18 +701,20 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
           .read(browserControllerProvider.notifier)
           .reloadAfterBackupImport();
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Imported ${summary.spacesCount} spaces, ${summary.bookmarksCount} bookmarks, ${summary.readingListCount} reading items.',
-            ),
-          ),
+        MarvToast.show(
+          context,
+          'Imported ${summary.spacesCount} spaces, ${summary.bookmarksCount} bookmarks, ${summary.readingListCount} reading items.',
+          icon: Icons.check_circle_outline_rounded,
+          duration: const Duration(milliseconds: 2400),
         );
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Import failed: $e')),
+        MarvToast.show(
+          context,
+          'Import failed: $e',
+          icon: Icons.error_outline_rounded,
+          duration: const Duration(milliseconds: 2600),
         );
       }
     }
@@ -748,14 +749,20 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
       await ref.read(browserControllerProvider.notifier).reloadAfterBackupImport();
 
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(summary.describe())),
+        MarvToast.show(
+          context,
+          summary.describe(),
+          icon: Icons.check_circle_outline_rounded,
+          duration: const Duration(milliseconds: 2400),
         );
       }
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Browser import failed: $e')),
+        MarvToast.show(
+          context,
+          'Browser import failed: $e',
+          icon: Icons.error_outline_rounded,
+          duration: const Duration(milliseconds: 2600),
         );
       }
     }

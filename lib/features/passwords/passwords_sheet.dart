@@ -11,6 +11,7 @@ import '../../core/models/browser_models.dart';
 import '../../core/providers.dart';
 import '../../core/utils/url_utils.dart';
 import '../../core/widgets/marv_sheet_drag_header.dart';
+import '../../core/widgets/marv_toast.dart';
 import '../shell/widgets/favicon_badge.dart';
 
 /// Hardware-encrypted Saved Passwords Vault (imported from Chrome, Safari,
@@ -83,8 +84,10 @@ class _PasswordsSheetState extends ConsumerState<PasswordsSheet> {
       if (mounted) setState(() => _revealedPasswords[rec.id] = pw);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not decrypt password: $e')),
+        MarvToast.show(
+          context,
+          'Could not decrypt password: $e',
+          icon: Icons.error_outline_rounded,
         );
       }
     }
@@ -96,14 +99,18 @@ class _PasswordsSheetState extends ConsumerState<PasswordsSheet> {
           await ref.read(passwordVaultProvider).decryptPassword(rec);
       await Clipboard.setData(ClipboardData(text: pw));
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Password copied to clipboard')),
+        MarvToast.show(
+          context,
+          'Password copied',
+          icon: Icons.check_rounded,
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not decrypt password: $e')),
+        MarvToast.show(
+          context,
+          'Could not decrypt password: $e',
+          icon: Icons.error_outline_rounded,
         );
       }
     }
@@ -113,8 +120,10 @@ class _PasswordsSheetState extends ConsumerState<PasswordsSheet> {
     final session = ref.read(browserControllerProvider.notifier).focusedSession;
     if (session == null) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Open a login page first to autofill.')),
+        MarvToast.show(
+          context,
+          'Open a login page first to autofill',
+          icon: Icons.info_outline_rounded,
         );
       }
       return;
@@ -152,20 +161,22 @@ class _PasswordsSheetState extends ConsumerState<PasswordsSheet> {
       final result = await session.webViewController.evaluateJavascript(source: js);
       if (mounted) {
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              result == 'filled'
-                  ? 'Filled credentials for ${rec.title}'
-                  : 'No visible login fields found on this page',
-            ),
-          ),
+        MarvToast.show(
+          context,
+          result == 'filled'
+              ? 'Filled credentials for ${rec.title}'
+              : 'No visible login fields found on this page',
+          icon: result == 'filled'
+              ? Icons.password_rounded
+              : Icons.info_outline_rounded,
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Autofill failed: $e')),
+        MarvToast.show(
+          context,
+          'Autofill failed: $e',
+          icon: Icons.error_outline_rounded,
         );
       }
     }
@@ -189,14 +200,19 @@ class _PasswordsSheetState extends ConsumerState<PasswordsSheet> {
           );
       await _reload();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(summary.describe())),
+        MarvToast.show(
+          context,
+          summary.describe(),
+          icon: Icons.check_circle_outline_rounded,
+          duration: const Duration(milliseconds: 2400),
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Import failed: $e')),
+        MarvToast.show(
+          context,
+          'Import failed: $e',
+          icon: Icons.error_outline_rounded,
         );
       }
     }
@@ -614,13 +630,10 @@ class _PasswordsSheetState extends ConsumerState<PasswordsSheet> {
                                                   ClipboardData(
                                                       text: rec.username),
                                                 );
-                                                ScaffoldMessenger.of(context)
-                                                    .showSnackBar(
-                                                  const SnackBar(
-                                                    content: Text(
-                                                      'Username copied',
-                                                    ),
-                                                  ),
+                                                MarvToast.show(
+                                                  context,
+                                                  'Username copied',
+                                                  icon: Icons.check_rounded,
                                                 );
                                               },
                                             ),

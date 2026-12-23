@@ -7,6 +7,7 @@ import '../../app/theme/marv_theme.dart';
 import '../../core/providers.dart';
 import '../../core/utils/url_utils.dart';
 import '../../core/widgets/marv_sheet_drag_header.dart';
+import '../../core/widgets/marv_toast.dart';
 import '../models/ai_models.dart';
 
 /// Dia-inspired Marvin Assistant UI used in BOTH:
@@ -877,8 +878,10 @@ class _MessageBubbleState extends State<_MessageBubble> {
                     Clipboard.setData(
                       ClipboardData(text: widget.message.content),
                     );
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Copied response')),
+                    MarvToast.show(
+                      context,
+                      'Copied response',
+                      icon: Icons.check_rounded,
                     );
                   },
                   borderRadius: BorderRadius.circular(8),

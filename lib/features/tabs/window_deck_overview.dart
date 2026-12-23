@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -95,9 +96,13 @@ class _WindowDeckOverviewState extends ConsumerState<WindowDeckOverview>
   }
 
   void _syncInitialPage(BrowserState state, List<BrowserTab> tabs) {
-    final groupId = state.isPrivateSpaceActive
-        ? MarvDatabase.mainGroupId
-        : state.activeSpaceId;
+    final groupId = widget.isTablet
+        ? (state.isPrivateSpaceActive
+            ? MarvDatabase.mainGroupId
+            : state.activeSpaceId)
+        : (state.isPrivateSpaceActive
+            ? MarvDatabase.privateSpaceId
+            : MarvDatabase.mainGroupId);
     if (_syncedGroupId != groupId ||
         (_syncedActiveTabId != state.activeTabId && !_snapCtrl.isAnimating)) {
       _syncedGroupId = groupId;
@@ -123,7 +128,14 @@ class _WindowDeckOverviewState extends ConsumerState<WindowDeckOverview>
   Future<void> _closeTabWithUndo(BrowserTab tab, int tabCount) async {
     final ctrl = ref.read(browserControllerProvider.notifier);
     HapticFeedback.mediumImpact();
-    await ctrl.closeTab(tab.id);
+    final closedLastTab = tabCount <= 1;
+    // Optimistic 0ms close — state updates synchronously before SQLite write!
+    unawaited(
+      ctrl.closeTab(
+        tab.id,
+        fallBackAcrossNonPrivateGroups: !widget.isTablet,
+      ),
+    );
     if (mounted) {
       setState(() {
         _dismissDy = 0;
@@ -133,18 +145,10 @@ class _WindowDeckOverviewState extends ConsumerState<WindowDeckOverview>
         }
       });
     }
-    if (!tab.isPrivate && !tab.isBlank && mounted) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: Text('Closed "${tab.title}"'),
-            action: SnackBarAction(
-              label: 'Undo',
-              onPressed: ctrl.reopenLastClosedTab,
-            ),
-          ),
-        );
+    // On Phone (no Tab Groups), closing the last remaining tab pops straight
+    // back into the interactive zero-tabs homescreen with zero bottom popup!
+    if (!widget.isTablet && closedLastTab && mounted) {
+      widget.onDismiss();
     }
   }
 
@@ -154,18 +158,18 @@ class _WindowDeckOverviewState extends ConsumerState<WindowDeckOverview>
     final ctrl = ref.read(browserControllerProvider.notifier);
     final palette = context.marv;
 
-    // Tab Overview only displays user Tab Groups (never Private mode)
+    // Tablet/iPad keeps Tab Groups; Phone (Android & iPhone) shows all open tabs
+    // directly (Private tabs when in Private mode, all normal tabs otherwise).
     final groups = state.tabGroups;
     final activeGroup = state.isPrivateSpaceActive
         ? (groups.isNotEmpty ? groups.first : state.activeSpace)
         : state.activeSpace;
-    final tabs = state.tabs
-        .where((t) => t.spaceId == activeGroup.id && !t.isArchived)
-        .toList();
+    final tabs = state.openTabs(useTabGroups: widget.isTablet);
 
     _syncInitialPage(state, tabs);
 
-    final accent = activeGroup.accentColor;
+    final accent =
+        state.isPrivateSpaceActive ? palette.privateAccent : activeGroup.accentColor;
     final t = widget.morphProgress.clamp(0.0, 1.0);
     final viewport = MediaQuery.sizeOf(context);
     final cardSize = WindowDeckOverview.computeCardSize(
@@ -196,65 +200,66 @@ class _WindowDeckOverviewState extends ConsumerState<WindowDeckOverview>
         child: SafeArea(
           child: Column(
             children: [
-              // Top Bar: Tab Groups strip ("Main" + "+") — ultra-clean
-              Opacity(
-                opacity: ((t - 0.15) / 0.85).clamp(0.0, 1.0),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                  child: SizedBox(
-                    height: 40,
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: ListView.separated(
-                            scrollDirection: Axis.horizontal,
-                            itemCount: groups.length + 1,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(width: 8),
-                            itemBuilder: (context, idx) {
-                              if (idx == groups.length) {
-                                return _AddGroupButton(
-                                  onTap: () =>
-                                      showTabGroupEditorDialog(context, ref),
+              // Top Bar: Tab Groups strip (iPad / Tablet only — removed on Android & iPhone)
+              if (widget.isTablet)
+                Opacity(
+                  opacity: ((t - 0.15) / 0.85).clamp(0.0, 1.0),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                    child: SizedBox(
+                      height: 40,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: groups.length + 1,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 8),
+                              itemBuilder: (context, idx) {
+                                if (idx == groups.length) {
+                                  return _AddGroupButton(
+                                    onTap: () =>
+                                        showTabGroupEditorDialog(context, ref),
+                                  );
+                                }
+                                final group = groups[idx];
+                                final selected = group.id == activeGroup.id;
+                                return _TabGroupPill(
+                                  group: group,
+                                  selected: selected,
+                                  tabCount: state.tabs
+                                      .where((tab) =>
+                                          tab.spaceId == group.id &&
+                                          !tab.isArchived)
+                                      .length,
+                                  onTap: () {
+                                    if (selected) {
+                                      // Tapping active group opens editor to rename/recolor!
+                                      showTabGroupEditorDialog(
+                                        context,
+                                        ref,
+                                        editing: group,
+                                      );
+                                    } else {
+                                      HapticFeedback.selectionClick();
+                                      ctrl.switchSpace(group.id);
+                                    }
+                                  },
+                                  onLongPress: () => showTabGroupEditorDialog(
+                                    context,
+                                    ref,
+                                    editing: group,
+                                  ),
                                 );
-                              }
-                              final group = groups[idx];
-                              final selected = group.id == activeGroup.id;
-                              return _TabGroupPill(
-                                group: group,
-                                selected: selected,
-                                tabCount: state.tabs
-                                    .where((tab) =>
-                                        tab.spaceId == group.id &&
-                                        !tab.isArchived)
-                                    .length,
-                                onTap: () {
-                                  if (selected) {
-                                    // Tapping active group opens editor to rename/recolor!
-                                    showTabGroupEditorDialog(
-                                      context,
-                                      ref,
-                                      editing: group,
-                                    );
-                                  } else {
-                                    HapticFeedback.selectionClick();
-                                    ctrl.switchSpace(group.id);
-                                  }
-                                },
-                                onLongPress: () => showTabGroupEditorDialog(
-                                  context,
-                                  ref,
-                                  editing: group,
-                                ),
-                              );
-                            },
+                              },
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
 
               // Center: Horizontal Overlapping Window Deck
               Expanded(
@@ -266,12 +271,14 @@ class _WindowDeckOverviewState extends ConsumerState<WindowDeckOverview>
                         onTap: widget.morphProgress >= 0.99
                             ? widget.onDismiss
                             : null,
-                        child: Center(
-                          child: Text(
-                            'No open tabs in ${activeGroup.name}',
-                            style: TextStyle(color: palette.inkMuted),
-                          ),
-                        ),
+                        child: widget.isTablet
+                            ? Center(
+                                child: Text(
+                                  'No open tabs in ${activeGroup.name}',
+                                  style: TextStyle(color: palette.inkMuted),
+                                ),
+                              )
+                            : const SizedBox.expand(),
                       );
                     }
 
@@ -524,6 +531,10 @@ class _WindowDeckOverviewState extends ConsumerState<WindowDeckOverview>
                 : null,
             child: _ArcWindowCard(
               tab: tab,
+              hasThumb: !tab.isPrivate &&
+                  ref
+                      .read(browserControllerProvider.notifier)
+                      .hasVerifiedSnapshot(tab.snapshotPath),
               isCentered: isCentered,
               accent: accent,
               dimAmount: (absRel * 0.14).clamp(0.0, 0.26),
@@ -569,7 +580,7 @@ class _WindowDeckOverviewState extends ConsumerState<WindowDeckOverview>
                     widget.onDismiss();
                   },
                 ),
-              if (groups.length > 1)
+              if (widget.isTablet && groups.length > 1)
                 for (final g in groups.where((g) => g.id != tab.spaceId))
                   ListTile(
                     leading: Icon(
@@ -594,12 +605,14 @@ class _WindowDeckOverviewState extends ConsumerState<WindowDeckOverview>
 class _ArcWindowCard extends StatelessWidget {
   const _ArcWindowCard({
     required this.tab,
+    required this.hasThumb,
     required this.isCentered,
     required this.accent,
     required this.dimAmount,
   });
 
   final BrowserTab tab;
+  final bool hasThumb;
   final bool isCentered;
   final Color accent;
   final double dimAmount;
@@ -608,8 +621,6 @@ class _ArcWindowCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = context.marv;
     final pageTint = UrlUtils.parseHexColor(tab.themeColorHex);
-    final hasThumb =
-        tab.snapshotPath != null && File(tab.snapshotPath!).existsSync();
 
     const outerRadius = 28.0;
     final borderWidth = isCentered ? 3.2 : 2.4;
@@ -620,119 +631,124 @@ class _ArcWindowCard extends StatelessWidget {
             ? Colors.white.withValues(alpha: 0.20)
             : Colors.black.withValues(alpha: 0.16));
 
-    // Concentric outer frame + inset ClipRRect prevents opaque header/image
-    // children from ever painting over or clipping the thick rounded corners.
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      padding: EdgeInsets.all(borderWidth),
-      decoration: BoxDecoration(
-        color: borderColor,
-        borderRadius: BorderRadius.circular(outerRadius),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(
-              alpha: isCentered
-                  ? (palette.isDark ? 0.54 : 0.20)
-                  : (palette.isDark ? 0.34 : 0.10),
+    // RepaintBoundary caches each card as a GPU texture while swiping horizontally,
+    // and concentric DecoratedBox + inset ClipRRect keeps thick corners crisp.
+    return RepaintBoundary(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: borderColor,
+          borderRadius: BorderRadius.circular(outerRadius),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(
+                alpha: isCentered
+                    ? (palette.isDark ? 0.48 : 0.18)
+                    : (palette.isDark ? 0.28 : 0.09),
+              ),
+              blurRadius: isCentered ? 24 : 14,
+              offset: Offset(0, isCentered ? 10 : 6),
             ),
-            blurRadius: isCentered ? 30 : 18,
-            offset: Offset(0, isCentered ? 14 : 8),
-          ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(innerRadius),
-        clipBehavior: Clip.antiAlias,
-        child: ColoredBox(
-          color: palette.surfaceElevated,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Column(
+          ],
+        ),
+        child: Padding(
+          padding: EdgeInsets.all(borderWidth),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(innerRadius),
+            clipBehavior: Clip.antiAlias,
+            child: ColoredBox(
+              color: palette.surfaceElevated,
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  // Ultra-minimal Window Header (no × button!)
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(14, 11, 14, 10),
-                    decoration: BoxDecoration(
-                      color: palette.tintedFrame(pageTint, strength: 0.16),
-                      border: Border(
-                        bottom: BorderSide(
-                          color: palette.hairline.withValues(alpha: 0.65),
-                          width: 0.7,
+                  Column(
+                    children: [
+                      // Ultra-minimal Window Header (no × button!)
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(14, 11, 14, 10),
+                        decoration: BoxDecoration(
+                          color: palette.tintedFrame(pageTint, strength: 0.16),
+                          border: Border(
+                            bottom: BorderSide(
+                              color: palette.hairline.withValues(alpha: 0.65),
+                              width: 0.7,
+                            ),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            FaviconBadge(
+                              url: tab.url,
+                              faviconUrl: tab.faviconUrl,
+                              size: 18,
+                              borderRadius: 5,
+                            ),
+                            const SizedBox(width: 9),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    tab.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: palette.inkPrimary,
+                                    ),
+                                  ),
+                                  Text(
+                                    tab.isBlank
+                                        ? 'New Tab'
+                                        : UrlUtils.displayDomain(tab.url),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: palette.inkMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (tab.isPinned)
+                              Icon(
+                                Icons.push_pin_rounded,
+                                size: 14,
+                                color: accent,
+                              ),
+                          ],
                         ),
                       ),
-                    ),
-                    child: Row(
-                      children: [
-                        FaviconBadge(
-                          url: tab.url,
-                          faviconUrl: tab.faviconUrl,
-                          size: 18,
-                          borderRadius: 5,
-                        ),
-                        const SizedBox(width: 9),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                tab.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: palette.inkPrimary,
-                                ),
-                              ),
-                              Text(
-                                tab.isBlank
-                                    ? 'New Tab'
-                                    : UrlUtils.displayDomain(tab.url),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: palette.inkMuted,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (tab.isPinned)
-                          Icon(
-                            Icons.push_pin_rounded,
-                            size: 14,
-                            color: accent,
-                          ),
-                      ],
-                    ),
+
+                      // Window Preview Body (resized to 420px wide for fast GPU upload!)
+                      Expanded(
+                        child: hasThumb && tab.snapshotPath != null
+                            ? Image.file(
+                                File(tab.snapshotPath!),
+                                fit: BoxFit.cover,
+                                alignment: Alignment.topCenter,
+                                width: double.infinity,
+                                cacheWidth: 420,
+                                filterQuality: FilterQuality.low,
+                                errorBuilder: (_, _, _) =>
+                                    _cleanPlaceholder(palette),
+                              )
+                            : _cleanPlaceholder(palette),
+                      ),
+                    ],
                   ),
 
-                  // Window Preview Body
-                  Expanded(
-                    child: hasThumb && !tab.isPrivate
-                        ? Image.file(
-                            File(tab.snapshotPath!),
-                            fit: BoxFit.cover,
-                            alignment: Alignment.topCenter,
-                            width: double.infinity,
-                            errorBuilder: (_, _, _) =>
-                                _cleanPlaceholder(palette),
-                          )
-                        : _cleanPlaceholder(palette),
-                  ),
+                  // Subtle depth dim on side cards
+                  if (dimAmount > 0.01)
+                    IgnorePointer(
+                      child: ColoredBox(
+                        color: Colors.black.withValues(alpha: dimAmount),
+                      ),
+                    ),
                 ],
               ),
-
-              // Subtle depth dim on side cards
-              if (dimAmount > 0.01)
-                IgnorePointer(
-                  child: ColoredBox(
-                    color: Colors.black.withValues(alpha: dimAmount),
-                  ),
-                ),
-            ],
+            ),
           ),
         ),
       ),

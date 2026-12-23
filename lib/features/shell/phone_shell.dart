@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -14,7 +15,6 @@ import '../omnibar/omnibar_overlay.dart';
 import '../page_tools/find_in_page_bar.dart';
 import '../tabs/window_deck_overview.dart';
 import 'widgets/browser_viewport_area.dart';
-import 'widgets/favicon_badge.dart';
 
 /// Dia-inspired Phone Shell (< 768dp):
 /// - Zero-overlap docked bottom pill tray on web pages tinted to the page's bottom color
@@ -77,12 +77,16 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
 
   Future<void> _openOverviewAnimated() async {
     final ctrl = ref.read(browserControllerProvider.notifier);
-    ctrl.captureActiveTabSnapshot();
     ctrl.setTabOverviewOpen(true);
     HapticFeedback.lightImpact();
+    // Kick off non-blocking thumbnail refresh only if none is cached yet
+    final snapPath = ref.read(browserControllerProvider).activeTab?.snapshotPath;
+    if (!ctrl.hasVerifiedSnapshot(snapPath)) {
+      unawaited(ctrl.captureActiveTabSnapshot());
+    }
     await _overviewCtrl.animateTo(
       1.0,
-      duration: const Duration(milliseconds: 270),
+      duration: const Duration(milliseconds: 250),
       curve: Curves.easeOutCubic,
     );
   }
@@ -98,7 +102,7 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
 
   @override
   Widget build(BuildContext context) {
-    // Sync programmatic Back-button close of tab overview
+    // Sync programmatic open/close of tab overview (e.g., Back button)
     ref.listen<bool>(
       browserControllerProvider.select((s) => s.tabOverviewOpen),
       (prev, next) {
@@ -108,36 +112,76 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
             duration: const Duration(milliseconds: 220),
             curve: Curves.easeOutCubic,
           );
+        } else if (prev == false &&
+            next == true &&
+            !_draggingOverview &&
+            _overviewCtrl.value < 1.0) {
+          _overviewCtrl.animateTo(
+            1.0,
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+          );
         }
       },
     );
 
-    final state = ref.watch(browserControllerProvider);
-    final ctrl = ref.read(browserControllerProvider.notifier);
-    final ai = ref.watch(aiControllerProvider);
-    final aiCtrl = ref.read(aiControllerProvider.notifier);
-    final aiAvailable = ai.isAvailableForSpace(
-      isPrivateSpace: state.isPrivateSpaceActive,
+    // Narrow selectors prevent loading progress ticks, scroll offsets, or
+    // background tab metadata from rebuilding PhoneShell!
+    final shell = ref.watch(
+      browserControllerProvider.select((s) {
+        final active = s.activeTab;
+        return (
+          activeTab: active,
+          isWebPage: active != null && !active.isBlank,
+          url: active?.url ?? '',
+          isLoading: active?.isLoading ?? false,
+          isSecure: active?.isSecure ?? true,
+          blockedCount: active?.blockedCount ?? 0,
+          canGoBack: active?.canGoBack ?? false,
+          canGoForward: active?.canGoForward ?? false,
+          themeColorHex: active?.themeColorHex,
+          bottomColorHex: active?.bottomColorHex,
+          isPrivate: s.isPrivateSpaceActive,
+          spaceAccentValue: s.activeSpace.accentColorValue,
+          tabCount: s.openTabs(useTabGroups: false).length,
+          bottomPillCollapsed: s.bottomPillCollapsed,
+          omnibarOpen: s.omnibarOpen,
+          omnibarForNewTab: s.omnibarForNewTab,
+          findInPageOpen: s.findInPageOpen,
+          activeSelectionText: s.activeSelectionText,
+        );
+      }),
     );
+    final ctrl = ref.read(browserControllerProvider.notifier);
+    final aiInfo = ref.watch(
+      aiControllerProvider.select(
+        (a) => (
+          available: a.isAvailableForSpace(isPrivateSpace: shell.isPrivate),
+          panelOpen: a.panelOpen,
+          isStreaming: a.isStreaming,
+        ),
+      ),
+    );
+    final aiCtrl = ref.read(aiControllerProvider.notifier);
+    final aiAvailable = aiInfo.available;
     final palette = context.marv;
-    final activeTab = state.activeTab;
-    final isWebPage = activeTab != null && !activeTab.isBlank;
+    final activeTab = shell.activeTab;
+    final isWebPage = shell.isWebPage;
 
-    final pageColor = UrlUtils.parseHexColor(activeTab?.themeColorHex);
+    final pageColor = UrlUtils.parseHexColor(shell.themeColorHex);
     final sampledBottomColor =
-        UrlUtils.parseHexColor(activeTab?.bottomColorHex) ?? pageColor;
-    final spaceAccent = state.isPrivateSpaceActive
-        ? palette.privateAccent
-        : state.activeSpace.accentColor;
+        UrlUtils.parseHexColor(shell.bottomColorHex) ?? pageColor;
+    final spaceAccent =
+        shell.isPrivate ? palette.privateAccent : Color(shell.spaceAccentValue);
 
     final topWash = palette.tintedFrame(
       pageColor,
-      fallbackAccent: state.isPrivateSpaceActive ? palette.privateAccent : null,
+      fallbackAccent: shell.isPrivate ? palette.privateAccent : null,
       strength: 0.14,
     );
 
     final Color bottomTrayBg;
-    if (state.isPrivateSpaceActive) {
+    if (shell.isPrivate) {
       bottomTrayBg = palette.tintedFrame(
         sampledBottomColor,
         fallbackAccent: palette.privateAccent,
@@ -165,17 +209,16 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
     } else {
       pillBg = palette.tintedChrome(
         pageColor,
-        fallbackAccent:
-            state.isPrivateSpaceActive ? palette.privateAccent : null,
+        fallbackAccent: shell.isPrivate ? palette.privateAccent : null,
         strength: 0.18,
       );
     }
 
-    final collapsed = state.bottomPillCollapsed && isWebPage;
+    final collapsed = shell.bottomPillCollapsed && isWebPage;
     final bottomSafe = MediaQuery.paddingOf(context).bottom;
-    final overlaysClosed = !state.omnibarOpen &&
-        !state.findInPageOpen &&
-        !(aiAvailable && ai.panelOpen);
+    final overlaysClosed = !shell.omnibarOpen &&
+        !shell.findInPageOpen &&
+        !(aiAvailable && aiInfo.panelOpen);
 
     // Core live browsing surface (isolated from viewInsets for 120fps Gboard!)
     // Structural invariant: index 0 is ALWAYS the top-wash spacer (0px on blank
@@ -243,8 +286,8 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                       inkSecondary: trayMutedInk,
                       hairline: trayHairline,
                       accent: spaceAccent,
-                      tabCount: state.activeSpaceTabs.length,
-                      isPrivate: state.isPrivateSpaceActive,
+                      tabCount: shell.tabCount,
+                      isPrivate: shell.isPrivate,
                       showAiButton: aiAvailable,
                       isDockedTray: true,
                       onTapAi: aiCtrl.openPanel,
@@ -269,10 +312,10 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
       resizeToAvoidBottomInset: false,
       body: AnimatedBuilder(
         animation: _overviewCtrl,
-        child: liveBrowserSurface,
+        child: RepaintBoundary(child: liveBrowserSurface),
         builder: (context, liveChild) {
           final t = _overviewCtrl.value;
-          final inMorph = t > 0.001 && t < 0.995;
+          final inMorph = t > 0.03 && t < 0.995;
           final fullyOpen = t >= 0.995;
           final screenSize = MediaQuery.sizeOf(context);
           final cardSize = WindowDeckOverview.computeCardSize(
@@ -360,7 +403,7 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                     morphProgress: 1.0,
                     hideCenterCard: false,
                     onSelectTab: (tabId) async {
-                      await ctrl.selectTab(tabId);
+                      unawaited(ctrl.selectTab(tabId));
                       await _closeOverviewAnimated();
                     },
                     onDismiss: _closeOverviewAnimated,
@@ -373,7 +416,7 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                 ),
 
               // 4. Screen-edge interactive Back/Forward gestures (only while browsing)
-              if (t == 0 && isWebPage && activeTab.canGoBack)
+              if (t == 0 && isWebPage && shell.canGoBack)
                 Positioned(
                   left: 0,
                   top: 100,
@@ -400,7 +443,7 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                   ),
                 ),
 
-              if (t == 0 && isWebPage && activeTab.canGoForward)
+              if (t == 0 && isWebPage && shell.canGoForward)
                 Positioned(
                   right: 0,
                   top: 100,
@@ -463,7 +506,7 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                 ),
 
               // 5. Find in Page floating bar
-              if (t == 0 && state.findInPageOpen)
+              if (t == 0 && shell.findInPageOpen)
                 Builder(
                   builder: (context) {
                     final kbInset = MediaQuery.viewInsetsOf(context).bottom;
@@ -479,9 +522,9 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
               // 6. Inline "Ask Marvin" chip on text selection
               if (t == 0 &&
                   aiAvailable &&
-                  !ai.panelOpen &&
-                  !state.omnibarOpen &&
-                  state.activeSelectionText.isNotEmpty)
+                  !aiInfo.panelOpen &&
+                  !shell.omnibarOpen &&
+                  shell.activeSelectionText.isNotEmpty)
                 Positioned(
                   left: 16,
                   right: 16,
@@ -503,7 +546,7 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                         aiCtrl.sendPrompt(
                           prompt:
                               'Explain or summarize this highlighted selection.',
-                          selectionExcerpt: state.activeSelectionText,
+                          selectionExcerpt: shell.activeSelectionText,
                         );
                       },
                       icon: const Icon(Icons.auto_awesome_rounded, size: 17),
@@ -512,152 +555,92 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                   ),
                 ),
 
-              // 7. Minimal 3-Button Zero-Tabs Dock (ONLY Group Switch, + New Tab, and ••• Menu — NO search bar!)
+              // 7. Minimal Zero-Tabs Homescreen Dock (ONLY centered + New Tab & ••• Menu — no Tab Groups, no search bar!)
               if (!isWebPage && overlaysClosed && t < 0.995)
                 Builder(
                   builder: (context) {
                     if (MediaQuery.viewInsetsOf(context).bottom >= 60) {
                       return const SizedBox.shrink();
                     }
-                    final groups = state.tabGroups;
                     return Positioned(
                       left: 24,
                       right: 24,
                       bottom: bottomSafe + 16,
                       child: Opacity(
                         opacity: (1.0 - t * 2.0).clamp(0.0, 1.0),
-                        child: _buildPillGestureWrapper(
-                          ctrl: ctrl,
-                          collapsed: false,
-                          allowSwipeDownCollapse: false,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              // Single-button Tab Group switcher
-                              SizedBox(
-                                width: 52,
-                                height: 52,
-                                child: Material(
-                                  color: palette.surfaceElevated,
-                                  shape: CircleBorder(
-                                    side: BorderSide(
-                                      color: spaceAccent.withValues(alpha: 0.45),
-                                      width: 1.4,
-                                    ),
-                                  ),
-                                  elevation: 3,
-                                  shadowColor: Colors.black.withValues(
-                                    alpha: palette.isDark ? 0.38 : 0.10,
-                                  ),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    key: const ValueKey(
-                                        'empty_group_switch_btn'),
-                                    onTap: () {
-                                      HapticFeedback.selectionClick();
-                                      if (state.isPrivateSpaceActive &&
-                                          groups.isNotEmpty) {
-                                        ctrl.switchSpace(groups.first.id);
-                                      } else if (groups.length > 1) {
-                                        final curIdx = groups.indexWhere(
-                                          (g) => g.id == state.activeSpaceId,
-                                        );
-                                        final nextIdx =
-                                            (curIdx + 1) % groups.length;
-                                        ctrl.switchSpace(groups[nextIdx].id);
-                                      } else {
-                                        showTabGroupEditorDialog(context, ref);
-                                      }
-                                    },
-                                    onLongPress: () => showTabGroupEditorDialog(
-                                      context,
-                                      ref,
-                                      editing: state.isPrivateSpaceActive
-                                          ? null
-                                          : state.activeSpace,
-                                    ),
-                                    child: Tooltip(
-                                      message:
-                                          'Switch Group (${state.activeSpace.name})',
-                                      child: Icon(
-                                        spaceIconData(
-                                            state.activeSpace.iconName),
-                                        size: 21,
-                                        color: spaceAccent,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            // Balancing spacer so "+" sits dead-center
+                            const SizedBox(width: 52, height: 52),
 
-                              // Center: + New Tab button (pops up bottom search bar)
-                              SizedBox(
-                                width: 60,
-                                height: 60,
-                                child: Material(
-                                  color: spaceAccent,
-                                  shape: const CircleBorder(),
-                                  elevation: 6,
-                                  shadowColor:
-                                      spaceAccent.withValues(alpha: 0.45),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    key: const ValueKey('empty_new_tab_btn'),
-                                    onTap: () {
-                                      HapticFeedback.lightImpact();
-                                      ctrl.setOmnibarOpen(
-                                        true,
-                                        forNewTab: true,
-                                      );
-                                    },
-                                    child: const Tooltip(
-                                      message: 'New Tab',
-                                      child: Icon(
-                                        Icons.add_rounded,
-                                        size: 28,
-                                        color: Colors.white,
-                                      ),
+                            // Center: + New Tab button (pops up bottom search bar)
+                            SizedBox(
+                              width: 60,
+                              height: 60,
+                              child: Material(
+                                color: spaceAccent,
+                                shape: const CircleBorder(),
+                                elevation: 6,
+                                shadowColor:
+                                    spaceAccent.withValues(alpha: 0.45),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  key: const ValueKey('empty_new_tab_btn'),
+                                  onTap: () {
+                                    HapticFeedback.lightImpact();
+                                    ctrl.setOmnibarOpen(
+                                      true,
+                                      forNewTab: true,
+                                    );
+                                  },
+                                  child: const Tooltip(
+                                    message: 'New Tab',
+                                    child: Icon(
+                                      Icons.add_rounded,
+                                      size: 28,
+                                      color: Colors.white,
                                     ),
                                   ),
                                 ),
                               ),
+                            ),
 
-                              // Right: ••• Quick Menu (Settings, Library, Private Mode)
-                              SizedBox(
-                                width: 52,
-                                height: 52,
-                                child: Material(
-                                  color: palette.surfaceElevated,
-                                  shape: CircleBorder(
-                                    side: BorderSide(
-                                      color: palette.hairline,
-                                      width: 1.2,
-                                    ),
+                            // Right: ••• Quick Menu (Settings, Library, Private Mode)
+                            SizedBox(
+                              width: 52,
+                              height: 52,
+                              child: Material(
+                                color: palette.surfaceElevated,
+                                shape: CircleBorder(
+                                  side: BorderSide(
+                                    color: palette.hairline,
+                                    width: 1.2,
                                   ),
-                                  elevation: 3,
-                                  shadowColor: Colors.black.withValues(
-                                    alpha: palette.isDark ? 0.38 : 0.10,
-                                  ),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    key: const ValueKey('empty_more_menu_btn'),
-                                    onTap: () {
-                                      HapticFeedback.selectionClick();
-                                      widget.onOpenQuickMenu();
-                                    },
-                                    child: Tooltip(
-                                      message: 'Menu & Settings',
-                                      child: Icon(
-                                        Icons.more_horiz_rounded,
-                                        size: 23,
-                                        color: palette.inkPrimary,
-                                      ),
+                                ),
+                                elevation: 3,
+                                shadowColor: Colors.black.withValues(
+                                  alpha: palette.isDark ? 0.38 : 0.10,
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  key: const ValueKey('empty_more_menu_btn'),
+                                  onTap: () {
+                                    HapticFeedback.selectionClick();
+                                    widget.onOpenQuickMenu();
+                                  },
+                                  child: Tooltip(
+                                    message: 'Menu & Settings',
+                                    child: Icon(
+                                      Icons.more_horiz_rounded,
+                                      size: 23,
+                                      color: palette.inkPrimary,
                                     ),
                                   ),
                                 ),
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                     );
@@ -665,19 +648,19 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                 ),
 
               // 8. Bottom Popup Omnibar Overlay (for editing URL or creating a New Tab)
-              if (state.omnibarOpen)
+              if (shell.omnibarOpen)
                 OmnibarOverlay(
-                  tab: state.omnibarForNewTab ? null : activeTab,
-                  forNewTab: state.omnibarForNewTab || activeTab == null,
+                  tab: shell.omnibarForNewTab ? null : activeTab,
+                  forNewTab: shell.omnibarForNewTab || activeTab == null,
                   onClose: () => ctrl.setOmnibarOpen(false),
                 ),
 
               // 9. 3-Detent Draggable Marvin Phone Sheet
-              if (t == 0 && aiAvailable && ai.panelOpen)
+              if (t == 0 && aiAvailable && aiInfo.panelOpen)
                 Positioned.fill(
                   child: DraggableScrollableSheet(
                     controller: _marvinSheetCtrl,
-                    initialChildSize: ai.isStreaming ? 0.36 : 0.62,
+                    initialChildSize: aiInfo.isStreaming ? 0.36 : 0.62,
                     minChildSize: 0.24,
                     maxChildSize: 0.94,
                     snap: true,
@@ -716,10 +699,10 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
         final v = details.primaryVelocity ?? 0;
         if (_pillDragDx < -28 || v < -320) {
           HapticFeedback.selectionClick();
-          ctrl.switchAdjacentTab(1);
+          ctrl.switchAdjacentTab(1, acrossAllNonPrivateGroups: true);
         } else if (_pillDragDx > 28 || v > 320) {
           HapticFeedback.selectionClick();
-          ctrl.switchAdjacentTab(-1);
+          ctrl.switchAdjacentTab(-1, acrossAllNonPrivateGroups: true);
         }
         setState(() => _pillDragDx = 0);
       },
@@ -729,7 +712,6 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
         _draggingOverview = false;
         if (!collapsed) {
           _overviewCtrl.stop();
-          ctrl.captureActiveTabSnapshot();
         }
       },
       onVerticalDragUpdate: (d) {

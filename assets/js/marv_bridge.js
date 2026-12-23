@@ -12,24 +12,58 @@
     }
   };
 
+  let colorCtx = null;
   const parseRgbToHex = (colorStr) => {
     if (!colorStr || colorStr === 'transparent' || colorStr === 'rgba(0, 0, 0, 0)') {
       return null;
     }
-    const probe = document.createElement('div');
-    probe.style.color = colorStr;
-    probe.style.display = 'none';
-    document.documentElement.appendChild(probe);
-    const computed = getComputedStyle(probe).color;
-    probe.remove();
+    const raw = String(colorStr).trim();
+    if (!raw) return null;
 
-    const match = computed.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([0-9.]+))?\)/);
-    if (!match) return null;
-    const alpha = match[4] !== undefined ? parseFloat(match[4]) : 1;
-    if (alpha < 0.35) return null;
+    // Fast pure-JS hex parse (zero DOM manipulation or layout reflow!)
+    if (raw[0] === '#') {
+      const hex = raw.slice(1);
+      if (hex.length === 3) {
+        return `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`.toLowerCase();
+      }
+      if (hex.length === 6) {
+        return `#${hex}`.toLowerCase();
+      }
+      if (hex.length === 8) {
+        const a = parseInt(hex.slice(6, 8), 16) / 255;
+        return a < 0.35 ? null : `#${hex.slice(0, 6)}`.toLowerCase();
+      }
+    }
 
-    const toHex = (n) => parseInt(n, 10).toString(16).padStart(2, '0');
-    return `#${toHex(match[1])}${toHex(match[2])}${toHex(match[3])}`;
+    // Fast pure-JS rgb()/rgba() parse
+    const match = raw.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);
+    if (match) {
+      const alpha = match[4] !== undefined ? parseFloat(match[4]) : 1;
+      if (alpha < 0.35) return null;
+      const toHex = (n) => Math.max(0, Math.min(255, parseInt(n, 10))).toString(16).padStart(2, '0');
+      return `#${toHex(match[1])}${toHex(match[2])}${toHex(match[3])}`;
+    }
+
+    // Off-DOM canvas fallback for named/hsl/oklch colors (still zero layout reflow!)
+    try {
+      if (!colorCtx) {
+        colorCtx = document.createElement('canvas').getContext('2d');
+      }
+      if (!colorCtx) return null;
+      colorCtx.fillStyle = 'rgba(0, 0, 0, 0)';
+      colorCtx.fillStyle = raw;
+      const normalized = colorCtx.fillStyle;
+      if (!normalized || normalized === 'rgba(0, 0, 0, 0)') return null;
+      if (normalized[0] === '#' && normalized.length === 7) return normalized.toLowerCase();
+      const m2 = normalized.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)$/i);
+      if (!m2) return null;
+      const alpha = m2[4] !== undefined ? parseFloat(m2[4]) : 1;
+      if (alpha < 0.35) return null;
+      const toHex = (n) => Math.max(0, Math.min(255, parseInt(n, 10))).toString(16).padStart(2, '0');
+      return `#${toHex(m2[1])}${toHex(m2[2])}${toHex(m2[3])}`;
+    } catch (_) {
+      return null;
+    }
   };
 
   const extractThemeColor = () => {
@@ -171,6 +205,9 @@
 
   let lastEmittedTheme = null;
   let lastEmittedBottom = null;
+  let lastEmittedTitle = null;
+  let lastEmittedUrl = null;
+  let lastEmittedFavicon = null;
   const emitPageSignals = () => {
     const themeColor = extractThemeColor();
     const bottomColor = extractBottomColor();
@@ -179,61 +216,97 @@
       lastEmittedBottom = bottomColor;
       post('themeColor', { hex: themeColor, bottomHex: bottomColor });
     }
-    post('metadata', {
-      title: document.title || '',
-      url: location.href,
-      faviconUrl: extractFavicon(),
-    });
+    const nextTitle = document.title || '';
+    const nextUrl = location.href;
+    const nextFav = extractFavicon();
+    if (
+      nextTitle !== lastEmittedTitle ||
+      nextUrl !== lastEmittedUrl ||
+      nextFav !== lastEmittedFavicon
+    ) {
+      lastEmittedTitle = nextTitle;
+      lastEmittedUrl = nextUrl;
+      lastEmittedFavicon = nextFav;
+      post('metadata', {
+        title: nextTitle,
+        url: nextUrl,
+        faviconUrl: nextFav,
+      });
+    }
   };
 
-  // Scroll tracking for phone bottom-pill collapse
+  // Scroll tracking ONLY when iPad Safari chrome minimization is active.
+  // Emits ONLY coarse state transitions (minimized <-> expanded), never per-pixel IPC!
   let lastScrollY = window.scrollY || 0;
-  let ticking = false;
-  window.addEventListener(
-    'scroll',
-    () => {
-      if (ticking) return;
-      ticking = true;
-      requestAnimationFrame(() => {
-        const currentY = window.scrollY || 0;
-        const delta = currentY - lastScrollY;
-        if (Math.abs(delta) > 6 || currentY <= 4) {
-          post('scroll', {
-            y: currentY,
-            delta,
-            atTop: currentY <= 8,
-          });
+  let lastChromeMinimized = null;
+  let scrollThrottle = null;
+  if (window.__marvEnableScrollChrome === true) {
+    window.addEventListener(
+      'scroll',
+      () => {
+        if (scrollThrottle) return;
+        scrollThrottle = setTimeout(() => {
+          scrollThrottle = null;
+          const currentY = window.scrollY || 0;
+          const delta = currentY - lastScrollY;
           lastScrollY = currentY;
-        }
-        ticking = false;
-      });
-    },
-    { passive: true }
-  );
+          const atTop = currentY <= 12;
+          let nextMin = lastChromeMinimized;
+          if (atTop || delta < -16) {
+            nextMin = false;
+          } else if (currentY > 56 && delta > 14) {
+            nextMin = true;
+          }
+          if (nextMin !== null && nextMin !== lastChromeMinimized) {
+            lastChromeMinimized = nextMin;
+            post('scroll', {
+              y: currentY,
+              delta,
+              atTop,
+              minimize: nextMin,
+            });
+          }
+        }, 120);
+      },
+      { passive: true }
+    );
+  }
 
-  // Selection change reporting (powers instant "Ask Marv" selection pill)
+  // Selection change reporting (powers instant "Ask Marvin" selection pill)
   let selTimer = null;
+  let lastSelection = '';
   document.addEventListener('selectionchange', () => {
     clearTimeout(selTimer);
     selTimer = setTimeout(() => {
-      const text = (window.getSelection()?.toString() || '').trim();
-      post('selection', { text: text.slice(0, 2000) });
-    }, 180);
+      const text = (window.getSelection()?.toString() || '').trim().slice(0, 2000);
+      if (text !== lastSelection) {
+        lastSelection = text;
+        post('selection', { text });
+      }
+    }, 220);
   });
 
-  // Watch head/theme changes in SPAs
-  const observer = new MutationObserver(() => emitPageSignals());
+  // Debounced MutationObserver on <head> theme/title updates only (no reflow storms on SPAs)
+  let headTimer = null;
+  const scheduleSignals = () => {
+    if (headTimer) return;
+    headTimer = setTimeout(() => {
+      headTimer = null;
+      emitPageSignals();
+    }, 350);
+  };
+  const observer = new MutationObserver(scheduleSignals);
   if (document.head) {
     observer.observe(document.head, {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ['content', 'media', 'class', 'style'],
+      attributeFilter: ['content', 'media'],
     });
   }
   if (window.matchMedia) {
     try {
-      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', emitPageSignals);
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', scheduleSignals);
     } catch (_) {}
   }
 

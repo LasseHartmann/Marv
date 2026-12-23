@@ -8,6 +8,7 @@ import '../../app/theme/marv_theme.dart';
 import '../../core/database/marv_database.dart';
 import '../../core/providers.dart';
 import '../../core/security/private_space_gate.dart';
+import '../../core/widgets/marv_toast.dart';
 import '../downloads/downloads_sheet.dart';
 import '../library/library_sheet.dart';
 import '../page_tools/site_info_sheet.dart';
@@ -149,7 +150,18 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(browserControllerProvider);
+    final isInitialized = ref.watch(
+      browserControllerProvider.select((s) => s.isInitialized),
+    );
+    final privateGate = ref.watch(
+      browserControllerProvider.select(
+        (s) => (
+          show: s.isPrivateSpaceActive &&
+              (s.privateSpaceLocked || s.privacyCurtainActive),
+          curtainOnly: s.privacyCurtainActive && !s.privateSpaceLocked,
+        ),
+      ),
+    );
     final ctrl = ref.read(browserControllerProvider.notifier);
     final width = MediaQuery.sizeOf(context).width;
     final isTablet = switch (_formFactorOverride) {
@@ -160,7 +172,7 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
 
     ctrl.updatePoolCapacityForScreen(isTablet ? 1024 : 390);
 
-    if (!state.isInitialized) {
+    if (!isInitialized) {
       return Scaffold(
         backgroundColor: context.marv.canvas,
         body: Center(
@@ -173,6 +185,8 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
                   'assets/icon/marv_logo.png',
                   width: 58,
                   height: 58,
+                  cacheWidth: 180,
+                  cacheHeight: 180,
                   fit: BoxFit.cover,
                 ),
               ),
@@ -201,14 +215,11 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
       );
     }
 
-    final showPrivateGate =
-        state.isPrivateSpaceActive &&
-        (state.privateSpaceLocked || state.privacyCurtainActive);
-
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
+        final state = ref.read(browserControllerProvider);
         if (state.tabOverviewOpen) {
           ctrl.setTabOverviewOpen(false);
           return;
@@ -259,10 +270,9 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
             ),
 
           // Private Space Biometric Lock / App-Switcher Privacy Curtain
-          if (showPrivateGate)
+          if (privateGate.show)
             PrivateSpaceGateOverlay(
-              isCurtainOnly:
-                  state.privacyCurtainActive && !state.privateSpaceLocked,
+              isCurtainOnly: privateGate.curtainOnly,
             ),
         ],
       ),
@@ -424,16 +434,30 @@ class _PhoneQuickMenuSheet extends ConsumerWidget {
                         Navigator.pop(context);
                         await ctrl.saveFocusedTabToReadingList();
                         if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Saved to Reading List'),
-                            ),
+                          MarvToast.show(
+                            context,
+                            'Saved to Reading List',
+                            icon: Icons.bookmark_added_rounded,
                           );
                         }
                       },
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+            ],
+
+            // Reopen most recently closed tab (replaces intrusive bottom Undo popup)
+            if (state.recentlyClosedTabs.isNotEmpty) ...[
+              _MenuTile(
+                icon: Icons.restore_rounded,
+                label: 'Reopen "${state.recentlyClosedTabs.first.title}"',
+                onTap: () {
+                  Navigator.pop(context);
+                  ctrl.setTabOverviewOpen(false);
+                  ctrl.reopenLastClosedTab();
+                },
               ),
               const SizedBox(height: 8),
             ],

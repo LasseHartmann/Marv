@@ -10,6 +10,7 @@ import '../../core/providers.dart';
 import '../../core/transfer/wifi_transfer_service.dart';
 import '../../core/widgets/marv_qr_code.dart';
 import '../../core/widgets/marv_sheet_drag_header.dart';
+import '../../core/widgets/marv_toast.dart';
 
 // ---------------------------------------------------------------------------
 // 1. Direct Offline Marvin API Key QR Share Sheet
@@ -236,10 +237,10 @@ class _ApiKeyQrShareSheetState extends ConsumerState<ApiKeyQrShareSheet> {
                       OutlinedButton.icon(
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: _qrData!));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Marvin key code copied'),
-                            ),
+                          MarvToast.show(
+                            context,
+                            'Marvin key code copied',
+                            icon: Icons.check_rounded,
                           );
                         },
                         icon: const Icon(Icons.copy_rounded, size: 17),
@@ -627,10 +628,10 @@ class _WifiTransferSendSheetState extends ConsumerState<WifiTransferSendSheet> {
                             Clipboard.setData(
                               ClipboardData(text: _session!.pairingUri),
                             );
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Pairing code copied'),
-                              ),
+                            MarvToast.show(
+                              context,
+                              'Pairing code copied',
+                              icon: Icons.check_rounded,
                             );
                           },
                           icon: const Icon(Icons.copy_rounded, size: 17),
@@ -733,12 +734,11 @@ class _QrTransferReceiveSheetState
         await ref.read(aiControllerProvider.notifier).initialize();
         if (mounted) {
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Imported $count Marvin API key${count == 1 ? '' : 's'} into secure vault!',
-              ),
-            ),
+          MarvToast.show(
+            context,
+            'Imported $count Marvin API key${count == 1 ? '' : 's'} into secure vault',
+            icon: Icons.key_rounded,
+            duration: const Duration(milliseconds: 2400),
           );
         }
         return;
@@ -771,12 +771,11 @@ class _QrTransferReceiveSheetState
 
       if (mounted) {
         Navigator.pop(context);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Wi-Fi transfer complete! Imported ${received.bundle.summaryLines().join(', ')}.',
-            ),
-          ),
+        MarvToast.show(
+          context,
+          'Wi-Fi transfer complete: ${received.bundle.summaryLines().join(', ')}',
+          icon: Icons.wifi_rounded,
+          duration: const Duration(milliseconds: 2600),
         );
       }
     } catch (e) {

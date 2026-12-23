@@ -133,18 +133,25 @@ class MarvPageSession {
     }
   }
 
-  /// Saves a viewport thumbnail to local app cache and returns its path.
+  /// Saves a lightweight 360px-wide viewport thumbnail to local app cache
+  /// directly (skips full-res decode, extra JS metric round-trips, and fsync).
   Future<String?> captureThumbnailToFile() async {
-    final capture = await captureViewport(quality: 55);
-    if (capture == null) return null;
     try {
+      final bytes = await webViewController.takeScreenshot(
+        screenshotConfiguration: ScreenshotConfiguration(
+          compressFormat: CompressFormat.JPEG,
+          quality: 52,
+          snapshotWidth: 360,
+        ),
+      );
+      if (bytes == null || bytes.isEmpty) return null;
       final cacheDir = await getTemporaryDirectory();
       final thumbsDir = Directory(p.join(cacheDir.path, 'marv_thumbs'));
       if (!await thumbsDir.exists()) {
         await thumbsDir.create(recursive: true);
       }
       final file = File(p.join(thumbsDir.path, '$tabId.jpg'));
-      await file.writeAsBytes(capture.bytes, flush: true);
+      await file.writeAsBytes(bytes, flush: false);
       return file.path;
     } catch (_) {
       return null;

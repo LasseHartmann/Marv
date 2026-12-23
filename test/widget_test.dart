@@ -6,6 +6,7 @@ import 'package:marv/ai/state/ai_controller.dart';
 import 'package:marv/ai/storage/ai_key_vault.dart';
 import 'package:marv/ai/context/tab_content_cache.dart';
 import 'package:marv/app/marv_app.dart';
+import 'package:marv/app/theme/marv_theme.dart';
 import 'package:marv/core/database/marv_database.dart';
 import 'package:marv/core/providers.dart';
 import 'package:marv/core/security/os_bridge.dart';
@@ -101,17 +102,53 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.byType(PhoneShell), findsOneWidget);
-    // Zero-tabs screen: interactive logo with zero text & ONLY 3 minimal buttons (no search bar!)
-    expect(find.byKey(const ValueKey('interactive_empty_logo')), findsOneWidget);
-    expect(find.byKey(const ValueKey('empty_group_switch_btn')), findsOneWidget);
+    // Zero-tabs screen: interactive logo with zero text & ONLY + New Tab and ••• Menu (no Tab Groups, no search bar!)
+    final logoFinder = find.byKey(const ValueKey('interactive_empty_logo'));
+    expect(logoFinder, findsOneWidget);
+    expect(find.byKey(const ValueKey('empty_group_switch_btn')), findsNothing);
     expect(find.byKey(const ValueKey('empty_new_tab_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('empty_more_menu_btn')), findsOneWidget);
     expect(find.text('No open tabs'), findsNothing);
     expect(find.text('Search or enter URL'), findsNothing);
     expect(find.byTooltip('Marvin'), findsNothing);
 
-    // Tap interactive logo (Arc-style bounce!)
-    await tester.tap(find.byKey(const ValueKey('interactive_empty_logo')));
+    // Multi-gesture interactive logo: tap, double-tap, press-and-hold, drag, and 2-finger pinch + spin!
+    await tester.tap(logoFinder);
+    await tester.pumpAndSettle();
+
+    // Double-tap 3D flip
+    final center = tester.getCenter(logoFinder);
+    await tester.tapAt(center);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tapAt(center);
+    await tester.pumpAndSettle();
+
+    // Press-and-hold charge & release burst
+    final holdGesture = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 950));
+    await holdGesture.moveBy(const Offset(24, -18));
+    await tester.pump(const Duration(milliseconds: 80));
+    await holdGesture.up();
+    await tester.pumpAndSettle();
+
+    // 1-finger Arc fidget-spinner momentum flick -> freewheels then auto-straightens upright!
+    await tester.flingFrom(
+      center + const Offset(0, -42),
+      const Offset(120, 0),
+      1400,
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+    await tester.pumpAndSettle();
+
+    // 2-finger pinch (stretch) + spin (Z rotation)
+    final p1 = await tester.startGesture(center + const Offset(-30, 0));
+    final p2 = await tester.startGesture(center + const Offset(30, 0));
+    await tester.pump(const Duration(milliseconds: 30));
+    await p1.moveTo(center + const Offset(-20, -65));
+    await p2.moveTo(center + const Offset(20, 65));
+    await tester.pump(const Duration(milliseconds: 50));
+    await p1.up();
+    await p2.up();
     await tester.pumpAndSettle();
 
     // Tapping "+" pops up the bottom search bar (no magnifying glass, no chip strip!)
@@ -126,18 +163,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('empty_new_tab_btn')), findsOneWidget);
 
-    // Pull bottom dock upwards -> opens Arc-style WindowDeckOverview with ••• menu
-    await tester.fling(
-      find.byKey(const ValueKey('empty_new_tab_btn')),
-      const Offset(0, -360),
-      900,
+    // Opening Arc WindowDeckOverview on Phone has NO Tab Groups strip and keeps ••• menu
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PhoneShell)),
     );
+    container.read(browserControllerProvider.notifier).setTabOverviewOpen(true);
     await tester.pumpAndSettle();
 
     expect(find.byType(WindowDeckOverview), findsOneWidget);
     expect(find.byKey(const ValueKey('overview_new_tab_btn')), findsOneWidget);
     expect(find.byKey(const ValueKey('overview_more_menu_btn')), findsOneWidget);
-    expect(find.byTooltip('New Tab Group'), findsOneWidget);
+    expect(find.byTooltip('New Tab Group'), findsNothing);
     expect(find.text('Private'), findsNothing);
   });
 
@@ -161,12 +197,11 @@ void main() {
     expect(viewportFinder, findsOneWidget);
     final initialElement = tester.element(viewportFinder);
 
-    // Open Arc Window Deck via pull-up gesture on zero-tab dock
-    await tester.fling(
-      find.byKey(const ValueKey('empty_new_tab_btn')),
-      const Offset(0, -360),
-      900,
+    // Open Arc Window Deck
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PhoneShell)),
     );
+    container.read(browserControllerProvider.notifier).setTabOverviewOpen(true);
     await tester.pumpAndSettle();
     expect(find.byType(WindowDeckOverview), findsOneWidget);
 
@@ -188,6 +223,75 @@ void main() {
 
     expect(viewportFinder, findsOneWidget);
     expect(identical(tester.element(viewportFinder), initialElement), isTrue);
+  });
+
+  testWidgets(
+      'Phone WindowDeckOverview hides Tab Groups and pops into zero-tabs homescreen when last tab closes',
+      (tester) async {
+    final adblock = AdblockEngine()..loadDomainsFromString('doubleclick.net');
+    final osBridge = OsBridge();
+    final tabCache = TabContentCache();
+    late MarvDatabase db;
+    late BrowserController controller;
+    late String tabId;
+
+    await tester.runAsync(() async {
+      final raw = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath);
+      db = await MarvDatabase.open(overrideDb: raw);
+      controller = BrowserController(
+        db: db,
+        adblock: adblock,
+        osBridge: osBridge,
+        tabCache: tabCache,
+      );
+      await controller.initialize();
+      final tab = await controller.openNewTab(url: 'https://example.com');
+      tabId = tab.id;
+    });
+    addTearDown(() async {
+      await tester.runAsync(() => db.close());
+      osBridge.dispose();
+    });
+
+    var dismissed = false;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          browserControllerProvider.overrideWith((_) => controller),
+        ],
+        child: MaterialApp(
+          theme: MarvTheme.light(),
+          home: Scaffold(
+            body: WindowDeckOverview(
+              isTablet: false,
+              onSelectTab: (_) async {},
+              onDismiss: () => dismissed = true,
+              onCreateNewTab: () async {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Phone WindowDeckOverview has NO Tab Group controls
+    expect(find.byTooltip('New Tab Group'), findsNothing);
+    final cardFinder = find.byKey(ValueKey('deck_window_$tabId'));
+    expect(cardFinder, findsOneWidget);
+
+    // Swipe UP on the last remaining tab -> closes it & dismisses into zero-tabs homescreen
+    // with ZERO intrusive bottom SnackBar popup!
+    await tester.fling(cardFinder, const Offset(0, -320), 1200);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 120)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(controller.state.tabs, isEmpty);
+    expect(controller.state.activeTab, isNull);
+    expect(dismissed, isTrue);
+    expect(find.byType(SnackBar), findsNothing);
+    expect(controller.state.recentlyClosedTabs, hasLength(1));
   });
 
   testWidgets(

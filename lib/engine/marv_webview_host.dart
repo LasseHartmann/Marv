@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/providers.dart';
 import '../core/utils/url_utils.dart';
+import '../core/widgets/marv_toast.dart';
 import 'marv_page_session.dart';
 
 /// Mounts a single live native WebView (Android Chromium WebView / iOS WKWebView)
@@ -19,10 +20,12 @@ class MarvWebViewHost extends ConsumerStatefulWidget {
     super.key,
     required this.tabId,
     this.keepAlive,
+    this.enableScrollChromeMinimize = false,
   });
 
   final String tabId;
   final InAppWebViewKeepAlive? keepAlive;
+  final bool enableScrollChromeMinimize;
 
   @override
   ConsumerState<MarvWebViewHost> createState() => _MarvWebViewHostState();
@@ -113,21 +116,32 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
     final adblockGlobalEnabled = ref.watch(
       browserControllerProvider.select((s) => s.appSettings.adblockGlobalEnabled),
     );
-    final allowedDomains = Platform.isIOS
+    final allowedDomains = (Platform.isIOS || Platform.isAndroid)
         ? ref.watch(
             browserControllerProvider.select((s) => s.allowedAdblockDomains),
           )
         : const <String>{};
     final controller = ref.read(browserControllerProvider.notifier);
 
-    final iosBlockers = Platform.isIOS
+    final contentBlockers = Platform.isIOS
         ? adblock.buildIosContentBlockers(
             globalEnabled: adblockGlobalEnabled,
             allowedDomains: allowedDomains,
           )
-        : const <ContentBlocker>[];
+        : Platform.isAndroid
+            ? adblock.buildAndroidContentBlockers(
+                globalEnabled: adblockGlobalEnabled,
+                allowedDomains: allowedDomains,
+              )
+            : const <ContentBlocker>[];
 
     final userScripts = UnmodifiableListView<UserScript>([
+      UserScript(
+        source:
+            'window.__marvEnableScrollChrome = ${widget.enableScrollChromeMinimize};',
+        injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+        forMainFrameOnly: true,
+      ),
       UserScript(
         source: bridgeScript,
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
@@ -160,7 +174,9 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
         supportMultipleWindows: true,
         useShouldOverrideUrlLoading: true,
         useOnDownloadStart: true,
-        useShouldInterceptRequest: Platform.isAndroid,
+        // Never use blocking Dart shouldInterceptRequest on Android — native
+        // contentBlockers run on Chromium's IO thread with 0 UI-thread hops!
+        useShouldInterceptRequest: false,
         mediaPlaybackRequiresUserGesture: false,
         allowsInlineMediaPlayback: true,
         allowsBackForwardNavigationGestures: true,
@@ -175,7 +191,7 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
         preferredContentMode: _initialDesktopMode
             ? UserPreferredContentMode.DESKTOP
             : UserPreferredContentMode.RECOMMENDED,
-        contentBlockers: iosBlockers,
+        contentBlockers: contentBlockers,
       ),
       onWebViewCreated: (webController) {
         final session = MarvPageSession(
@@ -207,37 +223,16 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
           final launched =
               await ref.read(osBridgeProvider).launchExternalUrl(url);
           if (!launched && context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text('No app available to open $url')),
+            MarvToast.show(
+              context,
+              'No app available to open $url',
+              icon: Icons.open_in_new_off_rounded,
             );
           }
           return NavigationActionPolicy.CANCEL;
         }
         return NavigationActionPolicy.ALLOW;
       },
-      shouldInterceptRequest: Platform.isAndroid
-          ? (webController, request) async {
-              final reqUrl = request.url.toString();
-              final currentState = ref.read(browserControllerProvider);
-              final currentTab = currentState.tabById(widget.tabId);
-              final pageHost = UrlUtils.extractHost(currentTab?.url ?? '');
-              final shieldOn = currentState.isShieldEnabledForHost(pageHost);
-              if (adblock.shouldBlockRequest(
-                requestUrl: reqUrl,
-                pageHost: pageHost,
-                shieldEnabledForSite: shieldOn,
-              )) {
-                controller.incrementBlockedRequest(widget.tabId);
-                return WebResourceResponse(
-                  contentType: 'text/plain',
-                  statusCode: 204,
-                  reasonPhrase: 'Blocked by Marv Shield',
-                  data: null,
-                );
-              }
-              return null;
-            }
-          : null,
       onCreateWindow: (webController, createWindowAction) async {
         final targetUrl = createWindowAction.request.url?.toString() ?? '';
         if (targetUrl.isNotEmpty) {
@@ -314,8 +309,10 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
               isPrivate: _isPrivate,
             );
         if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Downloading ${item.fileName}')),
+          MarvToast.show(
+            context,
+            'Downloading ${item.fileName}',
+            icon: Icons.download_rounded,
           );
         }
         return null;
@@ -355,6 +352,7 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
                 File(_wakeSnapshotPath!),
                 fit: BoxFit.cover,
                 alignment: Alignment.topCenter,
+                cacheWidth: 480,
                 errorBuilder: (_, _, _) => const SizedBox.shrink(),
               ),
             ),

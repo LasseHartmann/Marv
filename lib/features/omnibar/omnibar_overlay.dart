@@ -9,6 +9,7 @@ import '../../app/theme/marv_theme.dart';
 import '../../core/models/browser_models.dart';
 import '../../core/providers.dart';
 import '../../core/utils/url_utils.dart';
+import '../../core/widgets/marv_toast.dart';
 import 'omnibar_parser.dart';
 
 /// Bottom-anchored interactive Omnibar overlay for creating new tabs, editing
@@ -284,11 +285,10 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay>
                                       Clipboard.setData(
                                         ClipboardData(text: currentTab.url),
                                       );
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text('URL copied'),
-                                        ),
+                                      MarvToast.show(
+                                        context,
+                                        'URL copied',
+                                        icon: Icons.check_rounded,
                                       );
                                       widget.onClose();
                                     },
