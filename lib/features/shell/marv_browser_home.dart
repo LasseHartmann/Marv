@@ -155,6 +155,16 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Image.asset(
+                  'assets/icon/marv_logo.png',
+                  width: 58,
+                  height: 58,
+                  fit: BoxFit.cover,
+                ),
+              ),
+              const SizedBox(height: 14),
               Text(
                 'Marv',
                 style: TextStyle(

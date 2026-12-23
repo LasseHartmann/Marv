@@ -1,7 +1,7 @@
 name: marv
 description: "Marv — Calm Dia-inspired mobile and iPad browser"
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: ^3.13.0
@@ -37,6 +37,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/icon/marv_logo.png
     - assets/js/marv_bridge.js
     - assets/filters/blocklist_domains.txt
     - assets/filters/ios_content_rules.json

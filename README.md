@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/icon/marv_logo.png" alt="Marv Browser Logo" width="76" style="border-radius: 18px;" />
+</p>
+
 # Marv Browser
 
 A calm, Dia-inspired mobile and tablet AI browser for **Android**, **iPhone**, and **iPad** built with **Flutter** (`material_ui`) and `flutter_inappwebview`.

@@ -285,14 +285,29 @@ class _StartPageState extends ConsumerState<StartPage> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    Text(
-                      'Marv',
-                      style: TextStyle(
-                        fontSize: isWide ? 38 : 32,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: -1.1,
-                        color: palette.inkPrimary,
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(isWide ? 12 : 10),
+                          child: Image.asset(
+                            'assets/icon/marv_logo.png',
+                            width: isWide ? 40 : 34,
+                            height: isWide ? 40 : 34,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                        const SizedBox(width: 11),
+                        Text(
+                          'Marv',
+                          style: TextStyle(
+                            fontSize: isWide ? 38 : 32,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -1.1,
+                            color: palette.inkPrimary,
+                          ),
+                        ),
+                      ],
                     ),
                     if (space.isPrivate) ...[
                       const SizedBox(height: 6),
