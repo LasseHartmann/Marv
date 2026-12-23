@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/providers.dart';
@@ -20,6 +20,14 @@ class MarvApp extends ConsumerWidget {
       theme: MarvTheme.light(),
       darkTheme: MarvTheme.dark(),
       themeMode: themeMode,
+      builder: (context, child) {
+        // Bridges legacy Flutter Material dependencies (e.g. flutter_markdown_plus)
+        // to package:material_ui's Theme and Localizations cleanly.
+        // ignore: deprecated_member_use
+        return MaterialUiCompatibilityBridge(
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: const MarvBrowserHome(),
     );
   }

@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -233,15 +233,11 @@ class BrowserState {
 
 class BrowserController extends StateNotifier<BrowserState> {
   BrowserController({
-    required MarvDatabase db,
-    required AdblockEngine adblock,
-    required OsBridge osBridge,
-    TabContentCache? tabCache,
-  })  : _db = db,
-        _adblock = adblock,
-        _osBridge = osBridge,
-        _tabCache = tabCache,
-        super(const BrowserState());
+    required this._db,
+    required this._adblock,
+    required this._osBridge,
+    this._tabCache,
+  }) : super(const BrowserState());
 
   final MarvDatabase _db;
   final AdblockEngine _adblock;

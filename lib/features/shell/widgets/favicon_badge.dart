@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../../app/theme/marv_theme.dart';
 import '../../../core/utils/url_utils.dart';

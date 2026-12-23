@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Dia Calm Craft visual design tokens and adaptive page-color tinting.
 class MarvMotion {

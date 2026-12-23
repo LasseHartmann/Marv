@@ -1,7 +1,7 @@
 import 'dart:collection';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -171,7 +171,6 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
         displayZoomControls: false,
         safeBrowsingEnabled: true,
         cacheEnabled: !_isPrivate,
-        clearCache: _isPrivate,
         userAgent: ua,
         preferredContentMode: _initialDesktopMode
             ? UserPreferredContentMode.DESKTOP
@@ -304,7 +303,7 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
           controller.onWebViewTitleChanged(widget.tabId, title);
         }
       },
-      onDownloadStartRequest: (webController, downloadRequest) async {
+      onDownloadStarting: (webController, downloadRequest) async {
         final dlUrl = downloadRequest.url.toString();
         final item = await ref
             .read(downloadControllerProvider.notifier)
@@ -319,6 +318,7 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
             SnackBar(content: Text('Downloading ${item.fileName}')),
           );
         }
+        return null;
       },
       onReceivedError: (webController, request, error) {
         _pullToRefresh?.endRefreshing();

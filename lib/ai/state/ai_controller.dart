@@ -132,15 +132,13 @@ class AiState {
 
 class AiController extends StateNotifier<AiState> {
   AiController({
-    required MarvDatabase db,
-    required AiKeyVault keyVault,
+    required this._db,
+    required this._keyVault,
     required AiProviderRegistry providerRegistry,
     required BrowserController browserController,
     required TabContentCache tabCache,
     required NativeInputChannel nativeInput,
-  })  : _db = db,
-        _keyVault = keyVault,
-        _providerRegistry = providerRegistry,
+  })  : _providerRegistry = providerRegistry,
         _browserController = browserController,
         _tabCache = tabCache,
         _runner = BrowserAgentRunner(

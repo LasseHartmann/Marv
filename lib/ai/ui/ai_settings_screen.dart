@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -54,11 +54,10 @@ class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
       snapSizes: const [0.55, 0.88, 0.96],
       expand: false,
       builder: (context, scrollController) {
-        return Container(
-          decoration: BoxDecoration(
-            color: palette.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          ),
+        return Material(
+          color: palette.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          clipBehavior: Clip.antiAlias,
           child: Column(
             children: [
               MarvSheetDragHandle(
@@ -159,11 +158,11 @@ class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
 
                     const SizedBox(height: 20),
                     _Label('AI Providers'),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: palette.surfaceElevated,
+                    Material(
+                      color: palette.surfaceElevated,
+                      shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: palette.hairline),
+                        side: BorderSide(color: palette.hairline),
                       ),
                       clipBehavior: Clip.antiAlias,
                       child: Column(
@@ -186,12 +185,13 @@ class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
 
                     const SizedBox(height: 20),
                     _Label('Agent & Privacy Controls'),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: palette.surfaceElevated,
+                    Material(
+                      color: palette.surfaceElevated,
+                      shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: palette.hairline),
+                        side: BorderSide(color: palette.hairline),
                       ),
+                      clipBehavior: Clip.antiAlias,
                       child: Column(
                         children: [
                           SwitchListTile.adaptive(
@@ -250,12 +250,13 @@ class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
                         ),
                       ],
                     ),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: palette.surfaceElevated,
+                    Material(
+                      color: palette.surfaceElevated,
+                      shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: palette.hairline),
+                        side: BorderSide(color: palette.hairline),
                       ),
+                      clipBehavior: Clip.antiAlias,
                       child: Column(
                         children: [
                           for (var i = 0; i < ai.skills.length; i++) ...[
@@ -303,51 +304,54 @@ class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
                         ),
                       ],
                     ),
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: palette.surfaceElevated,
+                    Material(
+                      color: palette.surfaceElevated,
+                      shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: palette.hairline),
+                        side: BorderSide(color: palette.hairline),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          TextField(
-                            controller: _instructionsCtrl,
-                            maxLines: 3,
-                            decoration: const InputDecoration(
-                              labelText: 'Custom Instructions (local only)',
-                              hintText:
-                                  'e.g. Keep answers crisp, prefer metric units, cite prices in EUR…',
-                            ),
-                            onChanged: (v) => aiCtrl.updateSettings(
-                              ai.settings.copyWith(customInstructions: v),
-                            ),
-                          ),
-                          if (ai.memoryNotes.isNotEmpty) ...[
-                            const SizedBox(height: 12),
-                            for (final note in ai.memoryNotes)
-                              ListTile(
-                                dense: true,
-                                contentPadding: EdgeInsets.zero,
-                                leading: Checkbox(
-                                  value: note.enabled,
-                                  onChanged: (_) =>
-                                      aiCtrl.toggleMemoryNote(note),
-                                ),
-                                title: Text(note.content),
-                                trailing: IconButton(
-                                  icon: const Icon(
-                                    Icons.delete_outline_rounded,
-                                    size: 18,
-                                  ),
-                                  onPressed: () =>
-                                      aiCtrl.deleteMemoryNote(note.id),
-                                ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            TextField(
+                              controller: _instructionsCtrl,
+                              maxLines: 3,
+                              decoration: const InputDecoration(
+                                labelText: 'Custom Instructions (local only)',
+                                hintText:
+                                    'e.g. Keep answers crisp, prefer metric units, cite prices in EUR…',
                               ),
+                              onChanged: (v) => aiCtrl.updateSettings(
+                                ai.settings.copyWith(customInstructions: v),
+                              ),
+                            ),
+                            if (ai.memoryNotes.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              for (final note in ai.memoryNotes)
+                                ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: Checkbox(
+                                    value: note.enabled,
+                                    onChanged: (_) =>
+                                        aiCtrl.toggleMemoryNote(note),
+                                  ),
+                                  title: Text(note.content),
+                                  trailing: IconButton(
+                                    icon: const Icon(
+                                      Icons.delete_outline_rounded,
+                                      size: 18,
+                                    ),
+                                    onPressed: () =>
+                                        aiCtrl.deleteMemoryNote(note.id),
+                                  ),
+                                ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ],

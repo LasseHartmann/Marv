@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -49,11 +49,10 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
       snapSizes: const [0.55, 0.85, 0.96],
       expand: false,
       builder: (context, scrollController) {
-        return Container(
-          decoration: BoxDecoration(
-            color: palette.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          ),
+        return Material(
+          color: palette.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          clipBehavior: Clip.antiAlias,
           child: Column(
             children: [
               MarvSheetDragHandle(
@@ -657,11 +656,11 @@ class _SettingsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.marv;
-    return Container(
-      decoration: BoxDecoration(
-        color: palette.surfaceElevated,
+    return Material(
+      color: palette.surfaceElevated,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: palette.hairline),
+        side: BorderSide(color: palette.hairline),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(children: children),

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
@@ -781,9 +781,11 @@ class _TabletSidebar extends ConsumerWidget {
     final palette = context.marv;
     final favorites = state.favoritesForSpace(state.activeSpaceId);
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 14, 12, 20),
-      children: [
+    return Material(
+      type: MaterialType.transparency,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(12, 14, 12, 20),
+        children: [
         Row(
           children: [
             Text(
@@ -912,6 +914,7 @@ class _TabletSidebar extends ConsumerWidget {
           onTap: onOpenSettings,
         ),
       ],
+      ),
     );
   }
 }

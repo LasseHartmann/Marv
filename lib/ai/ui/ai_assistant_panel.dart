@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -217,8 +217,10 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
             ? Border(top: BorderSide(color: palette.hairline))
             : Border(left: BorderSide(color: palette.hairline)),
       ),
-      child: Column(
-        children: [
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          children: [
           if (widget.isPhoneSheet && widget.sheetController != null)
             MarvSheetDragHandle(
               controller: widget.sheetController!,
@@ -474,6 +476,7 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
             },
           ),
         ],
+        ),
       ),
     );
   }
@@ -929,29 +932,33 @@ class _InlineSkillPicker extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: palette.hairline),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final s in matched)
-            ListTile(
-              dense: true,
-              leading: Text(
-                '/${s.slug}',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: palette.accent,
+      clipBehavior: Clip.antiAlias,
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final s in matched)
+              ListTile(
+                dense: true,
+                leading: Text(
+                  '/${s.slug}',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: palette.accent,
+                  ),
                 ),
+                title: Text(s.name, style: const TextStyle(fontSize: 13.5)),
+                subtitle: Text(
+                  s.description,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                onTap: () => onPick(s),
               ),
-              title: Text(s.name, style: const TextStyle(fontSize: 13.5)),
-              subtitle: Text(
-                s.description,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11.5),
-              ),
-              onTap: () => onPick(s),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -979,35 +986,39 @@ class _InlineTabMentionPicker extends StatelessWidget {
         borderRadius: BorderRadius.circular(14),
         border: Border.all(color: palette.hairline),
       ),
-      child: ListView(
-        shrinkWrap: true,
-        children: [
-          ListTile(
-            dense: true,
-            leading: Icon(Icons.layers_outlined, size: 18, color: palette.accent),
-            title: Text('@All Open Tabs (${tabs.length})'),
-            subtitle: const Text('Quick-read every tab in this Space'),
-            onTap: onPickAll,
-          ),
-          for (final t in tabs)
+      clipBehavior: Clip.antiAlias,
+      child: Material(
+        type: MaterialType.transparency,
+        child: ListView(
+          shrinkWrap: true,
+          children: [
             ListTile(
               dense: true,
-              leading: const Icon(Icons.tab_rounded, size: 17),
-              title: Text(
-                t.title as String,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13),
-              ),
-              subtitle: Text(
-                UrlUtils.displayDomain(t.url as String),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11.5),
-              ),
-              onTap: () => onPickTab(t.id as String),
+              leading: Icon(Icons.layers_outlined, size: 18, color: palette.accent),
+              title: Text('@All Open Tabs (${tabs.length})'),
+              subtitle: const Text('Quick-read every tab in this Space'),
+              onTap: onPickAll,
             ),
-        ],
+            for (final t in tabs)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.tab_rounded, size: 17),
+                title: Text(
+                  t.title as String,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13),
+                ),
+                subtitle: Text(
+                  UrlUtils.displayDomain(t.url as String),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                onTap: () => onPickTab(t.id as String),
+              ),
+          ],
+        ),
       ),
     );
   }
