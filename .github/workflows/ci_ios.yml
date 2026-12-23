@@ -26,11 +26,6 @@ jobs:
       - name: Analyze
         run: flutter analyze
 
-      - name: Install CocoaPods dependencies
-        run: |
-          cd ios
-          pod install --repo-update
-
       - name: Build iOS & iPadOS (no-codesign)
         run: flutter build ios --release --no-codesign
 
