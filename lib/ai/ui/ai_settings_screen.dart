@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 import '../../app/theme/marv_theme.dart';
 import '../../core/providers.dart';
 import '../../core/widgets/marv_sheet_drag_header.dart';
+import '../../features/transfer/transfer_sheets.dart';
 import '../models/ai_models.dart';
 
 /// BYOK Marv AI Settings Sheet:
@@ -156,6 +157,42 @@ class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
                       ),
                     ),
 
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        if (ai.isAiEnabled) ...[
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                showModalBottomSheet<void>(
+                                  context: context,
+                                  isScrollControlled: true,
+                                  backgroundColor: Colors.transparent,
+                                  builder: (_) => const ApiKeyQrShareSheet(),
+                                );
+                              },
+                              icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                              label: const Text('Share Key QR'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                        ],
+                        Expanded(
+                          child: FilledButton.tonalIcon(
+                            onPressed: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => const QrTransferReceiveSheet(),
+                                ),
+                              );
+                            },
+                            icon: const Icon(Icons.qr_code_scanner_rounded, size: 18),
+                            label: const Text('Scan Key QR'),
+                          ),
+                        ),
+                      ],
+                    ),
+
                     const SizedBox(height: 20),
                     _Label('AI Providers'),
                     Material(
@@ -173,6 +210,18 @@ class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
                               config: ai.providers[i],
                               configured: ai.isProviderConfigured(ai.providers[i]),
                               isActive: active?.id == ai.providers[i].id,
+                              onShareQr: ai.isProviderConfigured(ai.providers[i])
+                                  ? () {
+                                      showModalBottomSheet<void>(
+                                        context: context,
+                                        isScrollControlled: true,
+                                        backgroundColor: Colors.transparent,
+                                        builder: (_) => ApiKeyQrShareSheet(
+                                          onlyProviderId: ai.providers[i].id,
+                                        ),
+                                      );
+                                    }
+                                  : null,
                               onTap: () => _openProviderEditor(
                                 context,
                                 ai.providers[i],
@@ -718,12 +767,14 @@ class _ProviderRow extends StatelessWidget {
     required this.configured,
     required this.isActive,
     required this.onTap,
+    this.onShareQr,
   });
 
   final AiProviderConfig config;
   final bool configured;
   final bool isActive;
   final VoidCallback onTap;
+  final VoidCallback? onShareQr;
 
   @override
   Widget build(BuildContext context) {
@@ -780,7 +831,23 @@ class _ProviderRow extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(fontSize: 12, color: palette.inkMuted),
       ),
-      trailing: const Icon(Icons.chevron_right_rounded, size: 19),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (onShareQr != null)
+            IconButton(
+              tooltip: 'Share API key via QR',
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                Icons.qr_code_2_rounded,
+                size: 19,
+                color: palette.accent,
+              ),
+              onPressed: onShareQr,
+            ),
+          const Icon(Icons.chevron_right_rounded, size: 19),
+        ],
+      ),
       onTap: onTap,
     );
   }

@@ -7,7 +7,7 @@ import '../../../core/models/browser_models.dart';
 import '../../../core/providers.dart';
 import '../../../core/utils/url_utils.dart';
 import '../../../engine/marv_webview_host.dart';
-import '../../omnibar/start_page.dart';
+import 'empty_tabs_canvas.dart';
 
 /// Persistent Single-Stack WebView & In-App Split View container.
 ///
@@ -122,8 +122,8 @@ class BrowserViewportArea extends ConsumerWidget {
                 onFocusSecondary: () => ctrl.setSplitFocus(secondary: true),
               ),
 
-            // Blank StartPage overlay for primary pane when primary tab is blank
-            if (activeTabId != null && activeIsBlank)
+            // Zero-tabs empty screen when no web tab is open in primary pane
+            if (activeTabId == null || activeIsBlank)
               Positioned(
                 left: 0,
                 top: 0,
@@ -134,18 +134,16 @@ class BrowserViewportArea extends ConsumerWidget {
                   onTapDown: isSplit
                       ? (_) => ctrl.setSplitFocus(secondary: false)
                       : null,
-                  child: StartPage(
-                    key: ValueKey('start_$activeTabId'),
-                    tabId: activeTabId,
-                    onOpenBookmarks: onOpenBookmarks,
-                    onOpenReadingList: onOpenReadingList,
-                    onOpenHistory: onOpenHistory,
-                    onOpenDownloads: onOpenDownloads,
+                  child: EmptyTabsCanvas(
+                    key: const ValueKey('empty_tabs_primary'),
+                    showInlineCreateButton: allowSplitView,
+                    onCreateTab: () =>
+                        ctrl.setOmnibarOpen(true, forNewTab: true),
                   ),
                 ),
               ),
 
-            // Blank StartPage overlay for secondary pane in Split View
+            // Zero-tabs overlay for secondary pane in Split View if blank
             if (isSplit && secondaryIsBlank)
               Positioned(
                 left: rightLeft,
@@ -155,13 +153,11 @@ class BrowserViewportArea extends ConsumerWidget {
                 child: GestureDetector(
                   behavior: HitTestBehavior.translucent,
                   onTapDown: (_) => ctrl.setSplitFocus(secondary: true),
-                  child: StartPage(
-                    key: ValueKey('start_$splitSecondaryTabId'),
-                    tabId: splitSecondaryTabId,
-                    onOpenBookmarks: onOpenBookmarks,
-                    onOpenReadingList: onOpenReadingList,
-                    onOpenHistory: onOpenHistory,
-                    onOpenDownloads: onOpenDownloads,
+                  child: EmptyTabsCanvas(
+                    key: const ValueKey('empty_tabs_secondary'),
+                    showInlineCreateButton: true,
+                    onCreateTab: () =>
+                        ctrl.setOmnibarOpen(true, forNewTab: true),
                   ),
                 ),
               ),

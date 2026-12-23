@@ -652,3 +652,100 @@ class AppSettings {
     );
   }
 }
+
+/// Encrypted credential row stored in SQLite (`saved_logins`).
+/// The password itself is encrypted with AES-256-GCM using a hardware-backed
+/// master key in OS Keystore / Keychain.
+class SavedLoginRecord {
+  const SavedLoginRecord({
+    required this.id,
+    required this.originUrl,
+    required this.domain,
+    required this.title,
+    required this.username,
+    required this.encryptedPassword,
+    required this.nonce,
+    required this.mac,
+    this.notes = '',
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String originUrl;
+  final String domain;
+  final String title;
+  final String username;
+  final String encryptedPassword;
+  final String nonce;
+  final String mac;
+  final String notes;
+  final int createdAt;
+  final int updatedAt;
+
+  Map<String, Object?> toMap() => {
+        'id': id,
+        'origin_url': originUrl,
+        'domain': domain,
+        'title': title,
+        'username': username,
+        'encrypted_password': encryptedPassword,
+        'nonce': nonce,
+        'mac': mac,
+        'notes': notes,
+        'created_at': createdAt,
+        'updated_at': updatedAt,
+      };
+
+  factory SavedLoginRecord.fromMap(Map<String, Object?> m) => SavedLoginRecord(
+        id: m['id'] as String,
+        originUrl: m['origin_url'] as String? ?? '',
+        domain: m['domain'] as String? ?? '',
+        title: m['title'] as String? ?? '',
+        username: m['username'] as String? ?? '',
+        encryptedPassword: m['encrypted_password'] as String? ?? '',
+        nonce: m['nonce'] as String? ?? '',
+        mac: m['mac'] as String? ?? '',
+        notes: m['notes'] as String? ?? '',
+        createdAt: m['created_at'] as int? ?? 0,
+        updatedAt: m['updated_at'] as int? ?? 0,
+      );
+}
+
+/// Ephemeral in-memory representation used ONLY during import, user reveal, or
+/// encrypted Wi-Fi transfer.
+class DecryptedLogin {
+  const DecryptedLogin({
+    required this.originUrl,
+    required this.domain,
+    required this.title,
+    required this.username,
+    required this.password,
+    this.notes = '',
+  });
+
+  final String originUrl;
+  final String domain;
+  final String title;
+  final String username;
+  final String password;
+  final String notes;
+
+  Map<String, dynamic> toJson() => {
+        'origin_url': originUrl,
+        'domain': domain,
+        'title': title,
+        'username': username,
+        'password': password,
+        'notes': notes,
+      };
+
+  factory DecryptedLogin.fromJson(Map<String, dynamic> m) => DecryptedLogin(
+        originUrl: m['origin_url'] as String? ?? '',
+        domain: m['domain'] as String? ?? '',
+        title: m['title'] as String? ?? '',
+        username: m['username'] as String? ?? '',
+        password: m['password'] as String? ?? '',
+        notes: m['notes'] as String? ?? '',
+      );
+}

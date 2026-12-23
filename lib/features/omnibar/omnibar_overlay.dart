@@ -11,34 +11,55 @@ import '../../core/providers.dart';
 import '../../core/utils/url_utils.dart';
 import 'omnibar_parser.dart';
 
-/// Frosted interactive Omnibar overlay for editing URLs, invoking Search Bangs,
-/// and seeing live Google + local autocomplete suggestions.
+/// Bottom-anchored interactive Omnibar overlay for creating new tabs, editing
+/// URLs, invoking Search Bangs, and seeing live Google + local suggestions.
+/// Pops smoothly up from the bottom whenever triggered.
 class OmnibarOverlay extends ConsumerStatefulWidget {
   const OmnibarOverlay({
     super.key,
-    required this.tab,
+    this.tab,
+    this.forNewTab = false,
     required this.onClose,
   });
 
-  final BrowserTab tab;
+  final BrowserTab? tab;
+  final bool forNewTab;
   final VoidCallback onClose;
 
   @override
   ConsumerState<OmnibarOverlay> createState() => _OmnibarOverlayState();
 }
 
-class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
+class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay>
+    with SingleTickerProviderStateMixin {
   late final TextEditingController _ctrl;
+  late final AnimationController _enterCtrl;
+  late final Animation<Offset> _slideAnim;
+  late final Animation<double> _fadeAnim;
   final FocusNode _focusNode = FocusNode();
   Timer? _debounce;
   List<OmnibarSuggestion> _suggestions = const [];
+
+  bool get _isNewTabMode =>
+      widget.forNewTab || widget.tab == null || widget.tab!.isBlank;
 
   @override
   void initState() {
     super.initState();
     _ctrl = TextEditingController(
-      text: widget.tab.isBlank ? '' : widget.tab.url,
+      text: _isNewTabMode ? '' : widget.tab!.url,
     );
+    _enterCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 190),
+    );
+    _slideAnim = Tween<Offset>(
+      begin: const Offset(0, 0.14),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: _enterCtrl, curve: Curves.easeOutCubic));
+    _fadeAnim = CurvedAnimation(parent: _enterCtrl, curve: Curves.easeOut);
+    _enterCtrl.forward();
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _focusNode.requestFocus();
@@ -54,6 +75,7 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _enterCtrl.dispose();
     _ctrl.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -97,7 +119,7 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
     }
 
     for (final t in state.activeSpaceTabs) {
-      if (t.isBlank || t.id == widget.tab.id) continue;
+      if (t.isBlank || (!_isNewTabMode && t.id == widget.tab?.id)) continue;
       if (t.title.toLowerCase().contains(lower) ||
           t.url.toLowerCase().contains(lower)) {
         if (seen.add(t.url.toLowerCase())) {
@@ -172,23 +194,12 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
   void _submit(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return;
-    ref
-        .read(browserControllerProvider.notifier)
-        .navigateInput(trimmed, targetTabId: widget.tab.id);
+    ref.read(browserControllerProvider.notifier).navigateInput(
+          trimmed,
+          targetTabId: _isNewTabMode ? null : widget.tab?.id,
+          openInNewTab: _isNewTabMode,
+        );
     widget.onClose();
-  }
-
-  void _insertToken(String token) {
-    final text = _ctrl.text;
-    final sel = _ctrl.selection;
-    final start = sel.start >= 0 ? sel.start : text.length;
-    final end = sel.end >= 0 ? sel.end : text.length;
-    final next = text.replaceRange(start, end, token);
-    _ctrl.value = TextEditingValue(
-      text: next,
-      selection: TextSelection.collapsed(offset: start + token.length),
-    );
-    _onChanged(next);
   }
 
   @override
@@ -204,89 +215,101 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
         ? palette.privateAccent
         : state.activeSpace.accentColor;
 
+    final currentTab = widget.tab;
+
     return Positioned.fill(
-      child: Material(
-        color: palette.canvas.withValues(alpha: 0.98),
-        child: Builder(
-          builder: (context) {
-            final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-            return SafeArea(
-              bottom: keyboardInset == 0,
-              child: Padding(
-                padding: EdgeInsets.only(bottom: keyboardInset),
-                child: Column(
-                  children: [
-                  // Current page quick actions (copy / share)
-                  if (!widget.tab.isBlank)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 10,
-                        ),
-                        decoration: BoxDecoration(
-                          color: palette.surfaceElevated,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: palette.hairline),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+      child: FadeTransition(
+        opacity: _fadeAnim,
+        child: Material(
+          color: palette.canvas.withValues(alpha: 0.98),
+          child: SlideTransition(
+            position: _slideAnim,
+            child: Builder(
+              builder: (context) {
+                final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+                return SafeArea(
+                  bottom: keyboardInset == 0,
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: keyboardInset),
+                    child: Column(
+                      children: [
+                        // Current page quick actions (copy / share) — hidden when creating a new tab
+                        if (!_isNewTabMode && currentTab != null)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: palette.surfaceElevated,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: palette.hairline),
+                              ),
+                              child: Row(
                                 children: [
-                                  Text(
-                                    widget.tab.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: palette.inkPrimary,
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          currentTab.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: palette.inkPrimary,
+                                          ),
+                                        ),
+                                        Text(
+                                          currentTab.url,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: palette.inkMuted,
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
-                                  Text(
-                                    widget.tab.url,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: palette.inkMuted,
-                                    ),
+                                  IconButton(
+                                    tooltip: 'Copy URL',
+                                    icon:
+                                        const Icon(Icons.copy_rounded, size: 19),
+                                    onPressed: () {
+                                      Clipboard.setData(
+                                        ClipboardData(text: currentTab.url),
+                                      );
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text('URL copied'),
+                                        ),
+                                      );
+                                      widget.onClose();
+                                    },
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Share',
+                                    icon: const Icon(Icons.ios_share_rounded,
+                                        size: 19),
+                                    onPressed: () {
+                                      final uri = Uri.tryParse(currentTab.url);
+                                      if (uri != null) {
+                                        SharePlus.instance
+                                            .share(ShareParams(uri: uri));
+                                      }
+                                      widget.onClose();
+                                    },
                                   ),
                                 ],
                               ),
                             ),
-                            IconButton(
-                              tooltip: 'Copy URL',
-                              icon: const Icon(Icons.copy_rounded, size: 19),
-                              onPressed: () {
-                                Clipboard.setData(
-                                  ClipboardData(text: widget.tab.url),
-                                );
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('URL copied')),
-                                );
-                                widget.onClose();
-                              },
-                            ),
-                            IconButton(
-                              tooltip: 'Share',
-                              icon: const Icon(Icons.ios_share_rounded, size: 19),
-                              onPressed: () {
-                                final uri = Uri.tryParse(widget.tab.url);
-                                if (uri != null) {
-                                  SharePlus.instance
-                                      .share(ShareParams(uri: uri));
-                                }
-                                widget.onClose();
-                              },
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                          ),
 
                   // Unified "Ask Marvin" omnibar shortcut (only shown when AI key is configured)
                   if (aiAvailable && _ctrl.text.trim().isNotEmpty)
@@ -409,44 +432,7 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
                     ),
                   ),
 
-                  // Quick URL / Bang helper bar right above keyboard
-                  SizedBox(
-                    height: 36,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                      children: [
-                        for (final token in const [
-                          '!',
-                          '!yt ',
-                          '!w ',
-                          '!r ',
-                          '!gh ',
-                          '.com',
-                          '.org',
-                          '/',
-                        ])
-                          Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: ActionChip(
-                              label: Text(
-                                token.trim(),
-                                style: TextStyle(
-                                  fontSize: 12.5,
-                                  color: palette.inkPrimary,
-                                ),
-                              ),
-                              backgroundColor: palette.surfaceElevated,
-                              side: BorderSide(color: palette.hairline),
-                              visualDensity: VisualDensity.compact,
-                              onPressed: () => _insertToken(token),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-
-                  // Bottom-docked Omnibar Input Pill (thumb-friendly!)
+                  // Bottom-docked Omnibar Input Pill (clean, no magnifying glass or chip strip)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
                     child: Row(
@@ -461,15 +447,9 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
                                 width: 1.2,
                               ),
                             ),
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
                             child: Row(
                               children: [
-                                Icon(
-                                  Icons.search_rounded,
-                                  size: 19,
-                                  color: accent,
-                                ),
-                                const SizedBox(width: 8),
                                 Expanded(
                                   child: TextField(
                                     controller: _ctrl,
@@ -532,6 +512,8 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
               ),
             );
           },
+        ),
+        ),
         ),
       ),
     );

@@ -101,14 +101,34 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.byType(PhoneShell), findsOneWidget);
-    expect(find.text('Marv'), findsOneWidget);
-    expect(find.text('Main'), findsOneWidget);
-    expect(find.text('Search or enter URL'), findsOneWidget);
+    // Zero-tabs screen: interactive logo with zero text & ONLY 3 minimal buttons (no search bar!)
+    expect(find.byKey(const ValueKey('interactive_empty_logo')), findsOneWidget);
+    expect(find.byKey(const ValueKey('empty_group_switch_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('empty_new_tab_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('empty_more_menu_btn')), findsOneWidget);
+    expect(find.text('No open tabs'), findsNothing);
+    expect(find.text('Search or enter URL'), findsNothing);
     expect(find.byTooltip('Marvin'), findsNothing);
 
-    // Pull expanded bottom pill upwards -> opens Arc-style WindowDeckOverview
+    // Tap interactive logo (Arc-style bounce!)
+    await tester.tap(find.byKey(const ValueKey('interactive_empty_logo')));
+    await tester.pumpAndSettle();
+
+    // Tapping "+" pops up the bottom search bar (no magnifying glass, no chip strip!)
+    await tester.tap(find.byKey(const ValueKey('empty_new_tab_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.byIcon(Icons.search_rounded), findsNothing);
+    expect(find.text('!yt'), findsNothing);
+
+    // Dismiss search bar without creating an empty stub tab
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('empty_new_tab_btn')), findsOneWidget);
+
+    // Pull bottom dock upwards -> opens Arc-style WindowDeckOverview with ••• menu
     await tester.fling(
-      find.byKey(const ValueKey('expanded_bottom_pill')),
+      find.byKey(const ValueKey('empty_new_tab_btn')),
       const Offset(0, -360),
       900,
     );
@@ -116,6 +136,7 @@ void main() {
 
     expect(find.byType(WindowDeckOverview), findsOneWidget);
     expect(find.byKey(const ValueKey('overview_new_tab_btn')), findsOneWidget);
+    expect(find.byKey(const ValueKey('overview_more_menu_btn')), findsOneWidget);
     expect(find.byTooltip('New Tab Group'), findsOneWidget);
     expect(find.text('Private'), findsNothing);
   });
@@ -140,9 +161,9 @@ void main() {
     expect(viewportFinder, findsOneWidget);
     final initialElement = tester.element(viewportFinder);
 
-    // Open Arc Window Deck via pull-up gesture
+    // Open Arc Window Deck via pull-up gesture on zero-tab dock
     await tester.fling(
-      find.byKey(const ValueKey('expanded_bottom_pill')),
+      find.byKey(const ValueKey('empty_new_tab_btn')),
       const Offset(0, -360),
       900,
     );
@@ -158,7 +179,7 @@ void main() {
     expect(identical(tester.element(offstageViewportFinder), initialElement),
         isTrue);
 
-    // Dismiss Arc Window Deck by tapping active centered window
+    // Dismiss Arc Window Deck by tapping empty deck backdrop
     await tester.tap(find.byType(WindowDeckOverview));
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 80)),
@@ -238,8 +259,11 @@ void main() {
     await tester.pumpWidget(env.app);
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.byTooltip('Marvin'), findsOneWidget);
-    await tester.tap(find.byTooltip('Marvin'));
+    // Open Marvin panel via Riverpod container (e.g. triggered from Ask Marvin / webpage pill)
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(PhoneShell)),
+    );
+    container.read(aiControllerProvider.notifier).openPanel();
     await tester.pump(const Duration(milliseconds: 350));
 
     expect(find.text('What can Marvin help with?'), findsOneWidget);

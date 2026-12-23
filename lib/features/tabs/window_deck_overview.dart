@@ -26,6 +26,7 @@ class WindowDeckOverview extends ConsumerStatefulWidget {
     required this.onSelectTab,
     required this.onDismiss,
     required this.onCreateNewTab,
+    this.onOpenQuickMenu,
     this.morphProgress = 1.0,
     this.hideCenterCard = false,
   });
@@ -34,6 +35,7 @@ class WindowDeckOverview extends ConsumerStatefulWidget {
   final Future<void> Function(String tabId) onSelectTab;
   final VoidCallback onDismiss;
   final Future<void> Function() onCreateNewTab;
+  final VoidCallback? onOpenQuickMenu;
 
   /// `0.0` = hidden / live page, `1.0` = fully open overview.
   /// Drives smooth side-card fan-in and chrome fade during interactive pull-up!
@@ -259,10 +261,16 @@ class _WindowDeckOverviewState extends ConsumerState<WindowDeckOverview>
                 child: LayoutBuilder(
                   builder: (context, constraints) {
                     if (tabs.isEmpty) {
-                      return Center(
-                        child: Text(
-                          'No open tabs in ${activeGroup.name}',
-                          style: TextStyle(color: palette.inkMuted),
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: widget.morphProgress >= 0.99
+                            ? widget.onDismiss
+                            : null,
+                        child: Center(
+                          child: Text(
+                            'No open tabs in ${activeGroup.name}',
+                            style: TextStyle(color: palette.inkMuted),
+                          ),
                         ),
                       );
                     }
@@ -338,40 +346,80 @@ class _WindowDeckOverviewState extends ConsumerState<WindowDeckOverview>
                 ),
               ),
 
-              // Bottom Bar: ONLY a single centered "+ New Tab" pill button
+              // Bottom Bar: centered "+ New Tab" pill + thumb-reachable "•••" menu button
               Opacity(
                 opacity: ((t - 0.15) / 0.85).clamp(0.0, 1.0),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                  child: Center(
-                    child: FilledButton.icon(
-                      key: const ValueKey('overview_new_tab_btn'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: accent,
-                        foregroundColor: Colors.white,
-                        elevation: 4,
-                        shadowColor: accent.withValues(alpha: 0.38),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 24,
-                          vertical: 13,
+                  child: Row(
+                    children: [
+                      const SizedBox(width: 48),
+                      Expanded(
+                        child: Center(
+                          child: FilledButton.icon(
+                            key: const ValueKey('overview_new_tab_btn'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: accent,
+                              foregroundColor: Colors.white,
+                              elevation: 4,
+                              shadowColor: accent.withValues(alpha: 0.38),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 24,
+                                vertical: 13,
+                              ),
+                            ),
+                            onPressed: () async {
+                              HapticFeedback.lightImpact();
+                              await widget.onCreateNewTab();
+                            },
+                            icon: const Icon(Icons.add_rounded, size: 20),
+                            label: const Text(
+                              'New Tab',
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                      onPressed: () async {
-                        HapticFeedback.lightImpact();
-                        await widget.onCreateNewTab();
-                      },
-                      icon: const Icon(Icons.add_rounded, size: 20),
-                      label: const Text(
-                        'New Tab',
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
+                      if (widget.onOpenQuickMenu != null)
+                        SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: Material(
+                            color: palette.surfaceElevated,
+                            shape: CircleBorder(
+                              side: BorderSide(
+                                color: palette.hairline,
+                                width: 1.2,
+                              ),
+                            ),
+                            elevation: 2,
+                            shadowColor: Colors.black.withValues(
+                              alpha: palette.isDark ? 0.35 : 0.10,
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              key: const ValueKey('overview_more_menu_btn'),
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                widget.onOpenQuickMenu!();
+                              },
+                              child: Icon(
+                                Icons.more_horiz_rounded,
+                                size: 22,
+                                color: palette.inkPrimary,
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        const SizedBox(width: 48),
+                    ],
                   ),
                 ),
               ),
@@ -563,117 +611,130 @@ class _ArcWindowCard extends StatelessWidget {
     final hasThumb =
         tab.snapshotPath != null && File(tab.snapshotPath!).existsSync();
 
+    const outerRadius = 28.0;
+    final borderWidth = isCentered ? 3.2 : 2.4;
+    final innerRadius = outerRadius - borderWidth;
+    final borderColor = isCentered
+        ? accent.withValues(alpha: 0.88)
+        : (palette.isDark
+            ? Colors.white.withValues(alpha: 0.20)
+            : Colors.black.withValues(alpha: 0.16));
+
+    // Concentric outer frame + inset ClipRRect prevents opaque header/image
+    // children from ever painting over or clipping the thick rounded corners.
     return AnimatedContainer(
       duration: const Duration(milliseconds: 180),
+      padding: EdgeInsets.all(borderWidth),
       decoration: BoxDecoration(
-        color: palette.surfaceElevated,
-        borderRadius: BorderRadius.circular(26),
-        border: Border.all(
-          color: isCentered
-              ? accent.withValues(alpha: 0.55)
-              : palette.hairline.withValues(alpha: 0.85),
-          width: isCentered ? 1.5 : 1.0,
-        ),
+        color: borderColor,
+        borderRadius: BorderRadius.circular(outerRadius),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(
               alpha: isCentered
-                  ? (palette.isDark ? 0.52 : 0.18)
-                  : (palette.isDark ? 0.32 : 0.09),
+                  ? (palette.isDark ? 0.54 : 0.20)
+                  : (palette.isDark ? 0.34 : 0.10),
             ),
             blurRadius: isCentered ? 30 : 18,
             offset: Offset(0, isCentered ? 14 : 8),
           ),
         ],
       ),
-      clipBehavior: Clip.antiAlias,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Column(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(innerRadius),
+        clipBehavior: Clip.antiAlias,
+        child: ColoredBox(
+          color: palette.surfaceElevated,
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              // Ultra-minimal Window Header (no × button!)
-              Container(
-                padding: const EdgeInsets.fromLTRB(14, 11, 14, 10),
-                decoration: BoxDecoration(
-                  color: palette.tintedFrame(pageTint, strength: 0.16),
-                  border: Border(
-                    bottom: BorderSide(
-                      color: palette.hairline.withValues(alpha: 0.65),
-                      width: 0.7,
+              Column(
+                children: [
+                  // Ultra-minimal Window Header (no × button!)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(14, 11, 14, 10),
+                    decoration: BoxDecoration(
+                      color: palette.tintedFrame(pageTint, strength: 0.16),
+                      border: Border(
+                        bottom: BorderSide(
+                          color: palette.hairline.withValues(alpha: 0.65),
+                          width: 0.7,
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        FaviconBadge(
+                          url: tab.url,
+                          faviconUrl: tab.faviconUrl,
+                          size: 18,
+                          borderRadius: 5,
+                        ),
+                        const SizedBox(width: 9),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                tab.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: palette.inkPrimary,
+                                ),
+                              ),
+                              Text(
+                                tab.isBlank
+                                    ? 'New Tab'
+                                    : UrlUtils.displayDomain(tab.url),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: palette.inkMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (tab.isPinned)
+                          Icon(
+                            Icons.push_pin_rounded,
+                            size: 14,
+                            color: accent,
+                          ),
+                      ],
                     ),
                   ),
-                ),
-                child: Row(
-                  children: [
-                    FaviconBadge(
-                      url: tab.url,
-                      faviconUrl: tab.faviconUrl,
-                      size: 18,
-                      borderRadius: 5,
-                    ),
-                    const SizedBox(width: 9),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            tab.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: palette.inkPrimary,
-                            ),
-                          ),
-                          Text(
-                            tab.isBlank
-                                ? 'Start Page'
-                                : UrlUtils.displayDomain(tab.url),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: palette.inkMuted,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (tab.isPinned)
-                      Icon(
-                        Icons.push_pin_rounded,
-                        size: 14,
-                        color: accent,
-                      ),
-                  ],
-                ),
+
+                  // Window Preview Body
+                  Expanded(
+                    child: hasThumb && !tab.isPrivate
+                        ? Image.file(
+                            File(tab.snapshotPath!),
+                            fit: BoxFit.cover,
+                            alignment: Alignment.topCenter,
+                            width: double.infinity,
+                            errorBuilder: (_, _, _) =>
+                                _cleanPlaceholder(palette),
+                          )
+                        : _cleanPlaceholder(palette),
+                  ),
+                ],
               ),
 
-              // Window Preview Body
-              Expanded(
-                child: hasThumb && !tab.isPrivate
-                    ? Image.file(
-                        File(tab.snapshotPath!),
-                        fit: BoxFit.cover,
-                        alignment: Alignment.topCenter,
-                        width: double.infinity,
-                        errorBuilder: (_, _, _) => _cleanPlaceholder(palette),
-                      )
-                    : _cleanPlaceholder(palette),
-              ),
+              // Subtle depth dim on side cards
+              if (dimAmount > 0.01)
+                IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: dimAmount),
+                  ),
+                ),
             ],
           ),
-
-          // Subtle depth dim on side cards
-          if (dimAmount > 0.01)
-            IgnorePointer(
-              child: ColoredBox(
-                color: Colors.black.withValues(alpha: dimAmount),
-              ),
-            ),
-        ],
+        ),
       ),
     );
   }

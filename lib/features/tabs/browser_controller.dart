@@ -41,8 +41,10 @@ class BrowserState {
     this.findActiveMatch = 0,
     this.findTotalMatches = 0,
     this.omnibarOpen = false,
+    this.omnibarForNewTab = false,
     this.tabOverviewOpen = false,
     this.bottomPillCollapsed = false,
+    this.tabletChromeMinimized = false,
     this.recentlyClosedTabs = const [],
     this.activeSelectionText = '',
   });
@@ -70,8 +72,10 @@ class BrowserState {
   final int findActiveMatch;
   final int findTotalMatches;
   final bool omnibarOpen;
+  final bool omnibarForNewTab;
   final bool tabOverviewOpen;
   final bool bottomPillCollapsed;
+  final bool tabletChromeMinimized;
   final List<BrowserTab> recentlyClosedTabs;
   final String activeSelectionText;
 
@@ -191,8 +195,10 @@ class BrowserState {
     int? findActiveMatch,
     int? findTotalMatches,
     bool? omnibarOpen,
+    bool? omnibarForNewTab,
     bool? tabOverviewOpen,
     bool? bottomPillCollapsed,
+    bool? tabletChromeMinimized,
     List<BrowserTab>? recentlyClosedTabs,
     String? activeSelectionText,
   }) {
@@ -223,8 +229,11 @@ class BrowserState {
       findActiveMatch: findActiveMatch ?? this.findActiveMatch,
       findTotalMatches: findTotalMatches ?? this.findTotalMatches,
       omnibarOpen: omnibarOpen ?? this.omnibarOpen,
+      omnibarForNewTab: omnibarForNewTab ?? this.omnibarForNewTab,
       tabOverviewOpen: tabOverviewOpen ?? this.tabOverviewOpen,
       bottomPillCollapsed: bottomPillCollapsed ?? this.bottomPillCollapsed,
+      tabletChromeMinimized:
+          tabletChromeMinimized ?? this.tabletChromeMinimized,
       recentlyClosedTabs: recentlyClosedTabs ?? this.recentlyClosedTabs,
       activeSelectionText: activeSelectionText ?? this.activeSelectionText,
     );
@@ -298,17 +307,22 @@ class BrowserController extends StateNotifier<BrowserState> {
     // Run optional auto-archive sweep for untouched non-pinned tabs
     tabs = await _applyAutoArchive(tabs, spaces, appSettings);
 
-    // Ensure initial Space always has at least one open tab
+    // Purge any legacy blank "New Tab" stubs from earlier versions so empty
+    // groups cleanly display the zero-tabs screen.
+    final blankIds = tabs.where((t) => t.isBlank).map((t) => t.id).toList();
+    if (blankIds.isNotEmpty) {
+      for (final id in blankIds) {
+        await _db.deleteTab(id);
+      }
+      tabs = tabs.where((t) => !t.isBlank).toList();
+    }
+
+    // Pick most-recently-active open tab in the initial group, or allow 0 open tabs.
     final activeSpaceOpen = tabs
         .where((t) => t.spaceId == initialSpaceId && !t.isArchived)
         .toList();
-    String activeTabId;
-    if (activeSpaceOpen.isEmpty) {
-      final firstTab = _createTabModel(spaceId: initialSpaceId);
-      tabs.add(firstTab);
-      await _db.upsertTab(firstTab);
-      activeTabId = firstTab.id;
-    } else {
+    String? activeTabId;
+    if (activeSpaceOpen.isNotEmpty) {
       activeSpaceOpen.sort((a, b) => b.lastActiveAt.compareTo(a.lastActiveAt));
       activeTabId = activeSpaceOpen.first.id;
     }
@@ -320,9 +334,11 @@ class BrowserController extends StateNotifier<BrowserState> {
       ..addAll(tabs.where((t) => !t.isBlank).map((t) => t.id));
 
     _syncPoolPins(activeTabId, null, tabsOverride: tabs);
-    final activeModel = tabs.firstWhere((t) => t.id == activeTabId);
-    if (!activeModel.isBlank) {
-      _pool.touch(activeTabId);
+    if (activeTabId != null) {
+      final activeModel = tabs.firstWhere((t) => t.id == activeTabId);
+      if (!activeModel.isBlank) {
+        _pool.touch(activeTabId);
+      }
     }
 
     state = state.copyWith(
@@ -331,6 +347,7 @@ class BrowserController extends StateNotifier<BrowserState> {
       activeSpaceId: initialSpaceId,
       tabs: tabs,
       activeTabId: activeTabId,
+      clearActiveTab: activeTabId == null,
       hotTabIds: _pool.mountedTabIds,
       bookmarks: bookmarks,
       readingList: readingList,
@@ -486,28 +503,22 @@ class BrowserController extends StateNotifier<BrowserState> {
     await _captureScrollOffsetForTab(state.activeTabId);
     await _captureThumbnailForTab(state.activeTabId);
 
-    var tabs = List<BrowserTab>.from(state.tabs);
+    final tabs = List<BrowserTab>.from(state.tabs);
     final spaceTabs =
         tabs.where((t) => t.spaceId == spaceId && !t.isArchived).toList();
-    String nextTabId;
-    if (spaceTabs.isEmpty) {
-      final created = _createTabModel(
-        spaceId: spaceId,
-        isPrivate: targetSpace.isPrivate,
-      );
-      tabs.add(created);
-      if (!created.isPrivate) await _db.upsertTab(created);
-      nextTabId = created.id;
-    } else {
+    String? nextTabId;
+    if (spaceTabs.isNotEmpty) {
       spaceTabs.sort((a, b) => b.lastActiveAt.compareTo(a.lastActiveAt));
       nextTabId = spaceTabs.first.id;
     }
 
     _syncPoolPins(nextTabId, null, tabsOverride: tabs);
-    final nextTab = tabs.firstWhere((t) => t.id == nextTabId);
-    if (!nextTab.isBlank) {
-      final evicted = _pool.touch(nextTabId);
-      await _handleEvictions(evicted);
+    if (nextTabId != null) {
+      final nextTab = tabs.firstWhere((t) => t.id == nextTabId);
+      if (!nextTab.isBlank) {
+        final evicted = _pool.touch(nextTabId);
+        await _handleEvictions(evicted);
+      }
     }
 
     await _osBridge.setSecureFlag(targetSpace.isPrivate);
@@ -519,12 +530,14 @@ class BrowserController extends StateNotifier<BrowserState> {
       activeSpaceId: spaceId,
       tabs: tabs,
       activeTabId: nextTabId,
+      clearActiveTab: nextTabId == null,
       clearSplitSecondary: true,
       splitFocusedSecondary: false,
       hotTabIds: _pool.mountedTabIds,
       privateSpaceLocked: shouldLock,
       findInPageOpen: false,
       bottomPillCollapsed: false,
+      tabletChromeMinimized: false,
     );
   }
 
@@ -799,22 +812,17 @@ class BrowserController extends StateNotifier<BrowserState> {
           .where((t) => t.spaceId == tab.spaceId && !t.isArchived)
           .toList();
       if (sameSpace.isEmpty) {
-        final replacement = _createTabModel(
-          spaceId: tab.spaceId,
-          isPrivate: tab.isPrivate,
-        );
-        remaining.add(replacement);
-        if (!replacement.isPrivate) await _db.upsertTab(replacement);
-        nextActiveId = replacement.id;
+        nextActiveId = null;
+        _syncPoolPins(null, nextSplitId, tabsOverride: remaining);
       } else {
         sameSpace.sort((a, b) => b.lastActiveAt.compareTo(a.lastActiveAt));
         nextActiveId = sameSpace.first.id;
-      }
-      final nextTabModel = remaining.firstWhere((t) => t.id == nextActiveId);
-      _syncPoolPins(nextActiveId, nextSplitId, tabsOverride: remaining);
-      if (!nextTabModel.isBlank) {
-        final evicted = _pool.touch(nextActiveId);
-        await _handleEvictions(evicted);
+        final nextTabModel = remaining.firstWhere((t) => t.id == nextActiveId);
+        _syncPoolPins(nextActiveId, nextSplitId, tabsOverride: remaining);
+        if (!nextTabModel.isBlank) {
+          final evicted = _pool.touch(nextActiveId);
+          await _handleEvictions(evicted);
+        }
       }
     } else {
       _syncPoolPins(nextActiveId, nextSplitId, tabsOverride: remaining);
@@ -823,6 +831,7 @@ class BrowserController extends StateNotifier<BrowserState> {
     state = state.copyWith(
       tabs: remaining,
       activeTabId: nextActiveId,
+      clearActiveTab: nextActiveId == null,
       splitSecondaryTabId: nextSplitId,
       clearSplitSecondary: nextSplitId == null,
       splitFocusedSecondary:
@@ -865,15 +874,10 @@ class BrowserController extends StateNotifier<BrowserState> {
 
     final remaining = state.tabs.where((t) => !t.isPrivate).toList();
     if (state.isPrivateSpaceActive) {
-      final fresh = _createTabModel(
-        spaceId: MarvDatabase.privateSpaceId,
-        isPrivate: true,
-      );
-      remaining.add(fresh);
-      _syncPoolPins(fresh.id, null, tabsOverride: remaining);
+      _syncPoolPins(null, null, tabsOverride: remaining);
       state = state.copyWith(
         tabs: remaining,
-        activeTabId: fresh.id,
+        clearActiveTab: true,
         clearSplitSecondary: true,
         hotTabIds: _pool.mountedTabIds,
       );
@@ -969,10 +973,12 @@ class BrowserController extends StateNotifier<BrowserState> {
     state = state.copyWith(sidebarOpen: !state.sidebarOpen);
   }
 
-  void setOmnibarOpen(bool open) {
+  void setOmnibarOpen(bool open, {bool forNewTab = false}) {
     state = state.copyWith(
       omnibarOpen: open,
+      omnibarForNewTab: open ? forNewTab : false,
       bottomPillCollapsed: open ? false : state.bottomPillCollapsed,
+      tabletChromeMinimized: open ? false : state.tabletChromeMinimized,
     );
   }
 
@@ -1000,27 +1006,32 @@ class BrowserController extends StateNotifier<BrowserState> {
     state = state.copyWith(bottomPillCollapsed: collapsed);
   }
 
+  void setTabletChromeMinimized(bool minimized) {
+    if (state.tabletChromeMinimized == minimized) return;
+    state = state.copyWith(tabletChromeMinimized: minimized);
+  }
+
   // ---- Navigation & Omnibar ----
 
-  Future<void> navigateInput(String rawInput, {String? targetTabId}) async {
-    final tabId = targetTabId ?? state.focusedTab?.id;
-    if (tabId == null) return;
-
+  Future<void> navigateInput(
+    String rawInput, {
+    String? targetTabId,
+    bool openInNewTab = false,
+  }) async {
     final parsed = OmnibarParser.parse(
       rawInput: rawInput,
       engines: state.searchEngines,
     );
 
     if (parsed.targetUrl == 'marv://newtab') {
-      final removed = _pool.remove(tabId);
-      _sessions.remove(tabId);
-      _hibernatedTabIds.remove(tabId);
-      await _disposeKeepAlive(removed?.keepAlive);
-      await _updateTab(
-        tabId,
-        (t) => t.copyWith(url: '', title: 'New Tab', scrollX: 0, scrollY: 0),
-      );
-      state = state.copyWith(hotTabIds: _pool.mountedTabIds);
+      setOmnibarOpen(true, forNewTab: true);
+      return;
+    }
+
+    final tabId = openInNewTab ? null : (targetTabId ?? state.focusedTab?.id);
+    if (tabId == null) {
+      state = state.copyWith(omnibarOpen: false, omnibarForNewTab: false);
+      await openNewTab(url: parsed.targetUrl, switchToTab: true);
       return;
     }
 
@@ -1233,7 +1244,16 @@ class BrowserController extends StateNotifier<BrowserState> {
       case 'scroll':
         if (tabId != state.activeTabId) return;
         final y = (payload['y'] as num? ?? 0).round();
+        final delta = (payload['delta'] as num? ?? 0).toDouble();
+        final atTop = payload['atTop'] == true || y <= 12;
         await _updateTab(tabId, (t) => t.copyWith(scrollY: y), persist: false);
+        // Safari-style scroll-minimize for iPad top chrome ONLY
+        // (Phone bottom pill stays strictly pull-only).
+        if (atTop || delta < -14) {
+          setTabletChromeMinimized(false);
+        } else if (y > 54 && delta > 12) {
+          setTabletChromeMinimized(true);
+        }
       case 'selection':
         final text = payload['text'] as String? ?? '';
         state = state.copyWith(activeSelectionText: text);
@@ -1473,15 +1493,27 @@ class BrowserController extends StateNotifier<BrowserState> {
     state = state.copyWith(appSettings: next);
   }
 
-  /// Reloads all persistent collections after a JSON Backup import.
+  /// Reloads all persistent collections after a JSON Backup, Browser Import, or Wi-Fi Transfer.
   Future<void> reloadAfterBackupImport() async {
     final spaces = await _db.getSpaces();
+    final persistedTabs = await _db.getPersistedTabs(includeArchived: true);
     final bookmarks = await _db.getBookmarks();
     final readingList = await _db.getReadingList();
     final searchEngines = await _db.getSearchEngines();
     final siteList = await _db.getAllSiteSettings();
+
+    // Preserve any active ephemeral private tabs alongside reloaded persisted tabs
+    final privateTabs = state.tabs.where((t) => t.isPrivate).toList();
+    final mergedTabs = [...persistedTabs, ...privateTabs];
+    for (final t in persistedTabs) {
+      if (!t.isBlank && !_pool.isHot(t.id)) {
+        _hibernatedTabIds.add(t.id);
+      }
+    }
+
     state = state.copyWith(
       spaces: spaces,
+      tabs: mergedTabs,
       bookmarks: bookmarks,
       readingList: readingList,
       searchEngines: searchEngines,

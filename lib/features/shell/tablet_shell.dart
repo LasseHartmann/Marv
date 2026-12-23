@@ -10,6 +10,7 @@ import '../../core/database/marv_database.dart';
 import '../../core/models/browser_models.dart';
 import '../../core/providers.dart';
 import '../../core/utils/url_utils.dart';
+import '../omnibar/omnibar_overlay.dart';
 import '../page_tools/find_in_page_bar.dart';
 import 'widgets/browser_viewport_area.dart';
 import 'widgets/favicon_badge.dart';
@@ -53,6 +54,7 @@ class _TabletShellState extends ConsumerState<TabletShell> {
   final TextEditingController _urlCtrl = TextEditingController();
   final FocusNode _urlFocus = FocusNode();
   String _lastSyncedUrl = '';
+  double _chromeDragDy = 0;
 
   @override
   void initState() {
@@ -117,6 +119,11 @@ class _TabletShellState extends ConsumerState<TabletShell> {
     );
     final hasActiveDownloads =
         downloads.any((d) => d.status == DownloadStatus.downloading);
+    final hasWebPage = focusedTab != null && !focusedTab.isBlank;
+    final chromeMinimized = state.tabletChromeMinimized &&
+        hasWebPage &&
+        !_urlFocus.hasFocus &&
+        !state.omnibarOpen;
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
@@ -131,9 +138,9 @@ class _TabletShellState extends ConsumerState<TabletShell> {
         const SingleActivator(LogicalKeyboardKey.keyL, control: true): () =>
             _urlFocus.requestFocus(),
         const SingleActivator(LogicalKeyboardKey.keyT, meta: true): () =>
-            ctrl.openNewTab(),
+            ctrl.setOmnibarOpen(true, forNewTab: true),
         const SingleActivator(LogicalKeyboardKey.keyT, control: true): () =>
-            ctrl.openNewTab(),
+            ctrl.setOmnibarOpen(true, forNewTab: true),
         const SingleActivator(LogicalKeyboardKey.keyW, meta: true): () {
           final id = state.focusedTab?.id;
           if (id != null) ctrl.closeTab(id);
@@ -191,20 +198,97 @@ class _TabletShellState extends ConsumerState<TabletShell> {
           backgroundColor: palette.canvas,
           body: Column(
             children: [
-              // Dia Top Chrome Frame (fluid page-color wash)
-              AnimatedContainer(
-                duration: MarvMotion.tintTransition,
-                curve: MarvMotion.calmCurve,
-                color: frameBg,
-                padding: EdgeInsets.only(
-                  top: MediaQuery.paddingOf(context).top + 6,
-                  left: 10,
-                  right: 10,
-                  bottom: 6,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
+              // Safari-style Minimizable Top Chrome Frame (scroll OR vertical drag)
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onVerticalDragStart: (_) => _chromeDragDy = 0,
+                onVerticalDragUpdate: (d) => _chromeDragDy += d.delta.dy,
+                onVerticalDragEnd: (details) {
+                  final v = details.primaryVelocity ?? 0;
+                  if (!chromeMinimized &&
+                      hasWebPage &&
+                      (_chromeDragDy < -18 || v < -220)) {
+                    HapticFeedback.selectionClick();
+                    ctrl.setTabletChromeMinimized(true);
+                  } else if (chromeMinimized &&
+                      (_chromeDragDy > 14 || v > 180)) {
+                    HapticFeedback.selectionClick();
+                    ctrl.setTabletChromeMinimized(false);
+                  }
+                  _chromeDragDy = 0;
+                },
+                onVerticalDragCancel: () => _chromeDragDy = 0,
+                child: AnimatedContainer(
+                  duration: MarvMotion.tintTransition,
+                  curve: MarvMotion.calmCurve,
+                  color: frameBg,
+                  padding: EdgeInsets.only(
+                    top: MediaQuery.paddingOf(context).top +
+                        (chromeMinimized ? 2 : 6),
+                    left: 10,
+                    right: 10,
+                    bottom: chromeMinimized ? 4 : 6,
+                  ),
+                  child: AnimatedCrossFade(
+                    duration: MarvMotion.chromeCollapse,
+                    sizeCurve: MarvMotion.calmCurve,
+                    firstCurve: Curves.easeOut,
+                    secondCurve: Curves.easeOut,
+                    crossFadeState: chromeMinimized
+                        ? CrossFadeState.showSecond
+                        : CrossFadeState.showFirst,
+                    secondChild: InkWell(
+                      key: const ValueKey('tablet_minimized_url_strip'),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        ctrl.setTabletChromeMinimized(false);
+                      },
+                      borderRadius: BorderRadius.circular(10),
+                      child: SizedBox(
+                        height: 26,
+                        width: double.infinity,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (hasWebPage) ...[
+                              Icon(
+                                focusedTab.isSecure
+                                    ? Icons.verified_user_outlined
+                                    : Icons.warning_amber_rounded,
+                                size: 13,
+                                color: focusedTab.isSecure
+                                    ? palette.shieldGreen
+                                    : palette.dangerRed,
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            Flexible(
+                              child: Text(
+                                hasWebPage
+                                    ? UrlUtils.displayDomain(focusedTab.url)
+                                    : state.activeSpace.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: palette.inkSecondary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Icon(
+                              Icons.keyboard_arrow_down_rounded,
+                              size: 16,
+                              color: palette.inkMuted,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    firstChild: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                     // Row 1: Dia Top Tab Strip
                     SizedBox(
                       height: 36,
@@ -296,7 +380,8 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                               size: 20,
                               color: palette.inkSecondary,
                             ),
-                            onPressed: () => ctrl.openNewTab(),
+                            onPressed: () =>
+                                ctrl.setOmnibarOpen(true, forNewTab: true),
                           ),
                           IconButton(
                             tooltip: 'Split View (⌘⇧S)',
@@ -390,28 +475,25 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                             ),
                             child: Row(
                               children: [
-                                InkWell(
-                                  onTap: widget.onOpenSiteInfo,
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(4),
-                                    child: Icon(
-                                      focusedTab == null || focusedTab.isBlank
-                                          ? Icons.search_rounded
-                                          : (focusedTab.isSecure
-                                              ? Icons.verified_user_outlined
-                                              : Icons.warning_amber_rounded),
-                                      size: 16,
-                                      color: focusedTab == null ||
-                                              focusedTab.isBlank
-                                          ? palette.inkMuted
-                                          : (focusedTab.isSecure
-                                              ? palette.shieldGreen
-                                              : palette.dangerRed),
+                                if (focusedTab != null && !focusedTab.isBlank) ...[
+                                  InkWell(
+                                    onTap: widget.onOpenSiteInfo,
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(4),
+                                      child: Icon(
+                                        focusedTab.isSecure
+                                            ? Icons.verified_user_outlined
+                                            : Icons.warning_amber_rounded,
+                                        size: 16,
+                                        color: focusedTab.isSecure
+                                            ? palette.shieldGreen
+                                            : palette.dangerRed,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 6),
+                                  const SizedBox(width: 6),
+                                ],
                                 Expanded(
                                   child: TextField(
                                     controller: _urlCtrl,
@@ -552,7 +634,9 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                         ),
                       ],
                     ),
-                  ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
 
@@ -622,6 +706,13 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                               right: 16,
                               width: 340,
                               child: FindInPageBar(),
+                            ),
+                          if (state.omnibarOpen)
+                            OmnibarOverlay(
+                              tab: state.omnibarForNewTab ? null : focusedTab,
+                              forNewTab:
+                                  state.omnibarForNewTab || focusedTab == null,
+                              onClose: () => ctrl.setOmnibarOpen(false),
                             ),
                         ],
                       ),

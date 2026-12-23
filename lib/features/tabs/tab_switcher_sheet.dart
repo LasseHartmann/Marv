@@ -14,9 +14,11 @@ class TabSwitcherSheet extends ConsumerWidget {
   const TabSwitcherSheet({
     super.key,
     required this.isTablet,
+    this.onOpenQuickMenu,
   });
 
   final bool isTablet;
+  final VoidCallback? onOpenQuickMenu;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -31,9 +33,10 @@ class TabSwitcherSheet extends ConsumerWidget {
         },
         onDismiss: () => Navigator.pop(context),
         onCreateNewTab: () async {
-          await ctrl.openNewTab();
           if (context.mounted) Navigator.pop(context);
+          ctrl.setOmnibarOpen(true, forNewTab: true);
         },
+        onOpenQuickMenu: onOpenQuickMenu,
       ),
     );
   }

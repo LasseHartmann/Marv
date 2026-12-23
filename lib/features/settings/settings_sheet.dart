@@ -14,6 +14,8 @@ import '../../core/database/marv_database.dart';
 import '../../core/models/browser_models.dart';
 import '../../core/providers.dart';
 import '../../core/widgets/marv_sheet_drag_header.dart';
+import '../passwords/passwords_sheet.dart';
+import '../transfer/transfer_sheets.dart';
 
 class SettingsSheet extends ConsumerStatefulWidget {
   const SettingsSheet({super.key});
@@ -229,6 +231,26 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                           ),
                         ],
                         Divider(height: 1, color: palette.hairline),
+                        ListTile(
+                          leading: Icon(
+                            Icons.vpn_key_outlined,
+                            color: palette.accent,
+                          ),
+                          title: const Text('Saved Passwords'),
+                          subtitle: const Text(
+                            'Hardware-encrypted logins imported from browsers or added manually',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            showModalBottomSheet<void>(
+                              context: context,
+                              isScrollControlled: true,
+                              backgroundColor: Colors.transparent,
+                              builder: (_) => const PasswordsSheet(),
+                            );
+                          },
+                        ),
+                        Divider(height: 1, color: palette.hairline),
                         SwitchListTile.adaptive(
                           title: const Text('Marv Shield (Ad & Tracker Blocker)'),
                           subtitle: Text(
@@ -302,14 +324,84 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                     ),
 
                     const SizedBox(height: 18),
-                    _SectionTitle('Backup & Cross-Device Transfer'),
+                    _SectionTitle('Import, Sync & Transfer'),
                     _SettingsCard(
                       children: [
+                        ListTile(
+                          leading: Icon(
+                            Icons.drive_file_move_outlined,
+                            color: palette.accent,
+                          ),
+                          title: const Text('Import from Another Browser'),
+                          subtitle: const Text(
+                            'Chrome, Safari (.zip/HTML), Firefox, Edge, Brave, Arc, Dia, Bitwarden/1Password CSV',
+                          ),
+                          onTap: () => _handleExternalBrowserImport(context, ref),
+                        ),
+                        Divider(height: 1, color: palette.hairline),
+                        ListTile(
+                          leading: Icon(
+                            Icons.wifi_tethering_rounded,
+                            color: palette.accent,
+                          ),
+                          title: const Text('Share All Data via Wi-Fi (QR)'),
+                          subtitle: const Text(
+                            'Encrypted local Wi-Fi transfer of tabs, bookmarks, passwords & API keys',
+                          ),
+                          onTap: () {
+                            showModalBottomSheet<void>(
+                              context: context,
+                              isScrollControlled: true,
+                              backgroundColor: Colors.transparent,
+                              builder: (_) => const WifiTransferSendSheet(),
+                            );
+                          },
+                        ),
+                        if (ai.isAiEnabled) ...[
+                          Divider(height: 1, color: palette.hairline),
+                          ListTile(
+                            leading: Icon(
+                              Icons.qr_code_2_rounded,
+                              color: palette.accent,
+                            ),
+                            title: const Text('Share Marvin API Key via QR'),
+                            subtitle: const Text(
+                              'Instant offline QR code for your configured AI provider key(s)',
+                            ),
+                            onTap: () {
+                              showModalBottomSheet<void>(
+                                context: context,
+                                isScrollControlled: true,
+                                backgroundColor: Colors.transparent,
+                                builder: (_) => const ApiKeyQrShareSheet(),
+                              );
+                            },
+                          ),
+                        ],
+                        Divider(height: 1, color: palette.hairline),
+                        ListTile(
+                          leading: Icon(
+                            Icons.qr_code_scanner_rounded,
+                            color: palette.shieldGreen,
+                          ),
+                          title: const Text('Receive via QR / Wi-Fi'),
+                          subtitle: const Text(
+                            'Scan a Marvin API Key QR or a Wi-Fi Transfer pairing QR',
+                          ),
+                          onTap: () {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const QrTransferReceiveSheet(),
+                              ),
+                            );
+                          },
+                        ),
+                        Divider(height: 1, color: palette.hairline),
                         ListTile(
                           leading: const Icon(Icons.upload_file_outlined),
                           title: const Text('Export JSON Backup'),
                           subtitle: const Text(
-                            'Save Spaces, Favorites, Bookmarks, Reading List & Bangs (optional encryption)',
+                            'Save Tab Groups, Favorites, Bookmarks, Reading List & Bangs',
                           ),
                           onTap: () => _showExportBackupDialog(context, ref),
                         ),
@@ -622,6 +714,48 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Import failed: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _handleExternalBrowserImport(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    try {
+      final picked = await FilePicker.pickFile(type: FileType.any);
+      if (picked == null || picked.path == null) return;
+
+      final bytes = await File(picked.path!).readAsBytes();
+      if (bytes.isEmpty) return;
+
+      // Seamless fallback if user selected a native Marv backup file here
+      final lowerName = picked.name.toLowerCase();
+      if (lowerName.endsWith('.marvbackup')) {
+        if (context.mounted) {
+          await _handleImportBackup(context, ref);
+        }
+        return;
+      }
+
+      final summary = await ref.read(browserDataImporterProvider).importFileBytes(
+            db: ref.read(databaseProvider),
+            passwordVault: ref.read(passwordVaultProvider),
+            fileName: picked.name,
+            bytes: bytes,
+          );
+      await ref.read(browserControllerProvider.notifier).reloadAfterBackupImport();
+
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(summary.describe())),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Browser import failed: $e')),
         );
       }
     }

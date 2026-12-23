@@ -12,7 +12,7 @@ class MarvDatabase {
 
   final Database _db;
   static const _uuid = Uuid();
-  static const int _schemaVersion = 4;
+  static const int _schemaVersion = 5;
 
   static const String mainGroupId = 'space-personal';
   static const String personalSpaceId = mainGroupId;
@@ -23,6 +23,7 @@ class MarvDatabase {
     if (overrideDb != null) {
       await _createSchema(overrideDb);
       await _createAiSchema(overrideDb);
+      await _createSavedLoginsSchema(overrideDb);
       await _seedDefaultsIfEmpty(overrideDb);
       await _seedAiDefaultsIfEmpty(overrideDb);
       return MarvDatabase._(overrideDb);
@@ -36,6 +37,7 @@ class MarvDatabase {
       onCreate: (db, version) async {
         await _createSchema(db);
         await _createAiSchema(db);
+        await _createSavedLoginsSchema(db);
         await _seedDefaultsIfEmpty(db);
         await _seedAiDefaultsIfEmpty(db);
       },
@@ -50,10 +52,14 @@ class MarvDatabase {
         if (oldVersion < 4) {
           await _migrateSpacesToTabGroups(db);
         }
+        if (oldVersion < 5) {
+          await _createSavedLoginsSchema(db);
+        }
       },
       onOpen: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
         await _createAiSchema(db);
+        await _createSavedLoginsSchema(db);
         await _seedDefaultsIfEmpty(db);
         await _seedAiDefaultsIfEmpty(db);
       },
@@ -1141,5 +1147,145 @@ class MarvDatabase {
 
   Future<void> deleteAiMemoryNote(String id) async {
     await _db.delete('ai_memory_notes', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // ---- Saved Logins (Encrypted Passwords Vault, Schema v5) ----
+
+  static Future<void> _createSavedLoginsSchema(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS saved_logins (
+        id TEXT PRIMARY KEY,
+        origin_url TEXT NOT NULL,
+        domain TEXT NOT NULL,
+        title TEXT NOT NULL,
+        username TEXT NOT NULL,
+        encrypted_password TEXT NOT NULL,
+        nonce TEXT NOT NULL,
+        mac TEXT NOT NULL,
+        notes TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_saved_logins_domain ON saved_logins(domain)',
+    );
+  }
+
+  Future<List<SavedLoginRecord>> getSavedLogins({
+    String query = '',
+    String? domain,
+  }) async {
+    final trimmed = query.trim();
+    if (domain != null && domain.isNotEmpty) {
+      final lower = domain.toLowerCase();
+      final rows = await _db.query(
+        'saved_logins',
+        where: 'LOWER(domain) = ? OR LOWER(domain) LIKE ?',
+        whereArgs: [lower, '%.$lower'],
+        orderBy: 'updated_at DESC',
+      );
+      return rows.map(SavedLoginRecord.fromMap).toList();
+    }
+    if (trimmed.isNotEmpty) {
+      final like = '%$trimmed%';
+      final rows = await _db.query(
+        'saved_logins',
+        where: 'title LIKE ? OR domain LIKE ? OR username LIKE ? OR origin_url LIKE ?',
+        whereArgs: [like, like, like, like],
+        orderBy: 'domain ASC, username ASC',
+      );
+      return rows.map(SavedLoginRecord.fromMap).toList();
+    }
+    final rows = await _db.query(
+      'saved_logins',
+      orderBy: 'domain ASC, username ASC',
+    );
+    return rows.map(SavedLoginRecord.fromMap).toList();
+  }
+
+  Future<SavedLoginRecord?> findSavedLoginByDomainAndUser(
+    String domain,
+    String username,
+  ) async {
+    final rows = await _db.query(
+      'saved_logins',
+      where: 'LOWER(domain) = ? AND LOWER(username) = ?',
+      whereArgs: [domain.toLowerCase(), username.toLowerCase()],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return SavedLoginRecord.fromMap(rows.first);
+  }
+
+  Future<void> upsertSavedLogin(SavedLoginRecord record) async {
+    await _db.insert(
+      'saved_logins',
+      record.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteSavedLogin(String id) async {
+    await _db.delete('saved_logins', where: 'id = ?', whereArgs: [id]);
+  }
+
+  Future<int> getSavedLoginCount() async {
+    final rows = await _db.rawQuery('SELECT COUNT(*) AS cnt FROM saved_logins');
+    return (rows.first['cnt'] as int?) ?? 0;
+  }
+
+  /// Bulk batch helpers for fast multi-browser import & Wi-Fi transfer.
+  Future<void> upsertBookmarksBatch(List<BookmarkItem> items) async {
+    if (items.isEmpty) return;
+    await _db.transaction((txn) async {
+      for (final b in items) {
+        await txn.insert(
+          'bookmarks',
+          b.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  Future<void> upsertHistoryBatch(List<HistoryEntry> entries) async {
+    if (entries.isEmpty) return;
+    await _db.transaction((txn) async {
+      for (final h in entries) {
+        await txn.insert(
+          'history',
+          h.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  Future<void> upsertReadingListBatch(List<ReadingListItem> items) async {
+    if (items.isEmpty) return;
+    await _db.transaction((txn) async {
+      for (final r in items) {
+        await txn.insert(
+          'reading_list',
+          r.toMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
+  }
+
+  Future<void> upsertTabsBatch(List<BrowserTab> tabs) async {
+    if (tabs.isEmpty) return;
+    await _db.transaction((txn) async {
+      for (final t in tabs) {
+        if (t.isPrivate) continue;
+        await txn.insert(
+          'tabs',
+          t.toDbMap(),
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+    });
   }
 }

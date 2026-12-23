@@ -1,4 +1,4 @@
-name: Release (Android APK & iOS IPA)
+name: Release (Android APK, iPhone IPA & iPad IPA)
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.1.0)"
         required: true
-        default: "v1.0.0"
+        default: "v1.1.0"
 
 permissions:
   contents: write
@@ -106,20 +106,41 @@ jobs:
       - name: Analyze
         run: flutter analyze
 
-      - name: Build iOS & iPadOS release (no-codesign)
-        run: flutter build ios --release --no-codesign
-
-      - name: Package unsigned IPA
+      - name: Build & package dedicated iPhone IPA (exact Android phone UI)
         run: |
-          mkdir -p build/ios-artifact/Payload release-assets
-          cp -r build/ios/iphoneos/Runner.app build/ios-artifact/Payload/
-          (cd build/ios-artifact && zip -r ../../release-assets/Marv-ios-unsigned.ipa Payload)
+          flutter build ios --release --no-codesign --dart-define=MARV_FORM_FACTOR=phone
+          rm -rf build/iphone-artifact
+          mkdir -p build/iphone-artifact/Payload release-assets
+          cp -r build/ios/iphoneos/Runner.app build/iphone-artifact/Payload/
+          PLIST="build/iphone-artifact/Payload/Runner.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.marv.iphone" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Marv" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UIDeviceFamily" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :UIDeviceFamily array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIDeviceFamily:0 integer 1" "$PLIST"
+          (cd build/iphone-artifact && zip -r ../../release-assets/Marv-iphone-unsigned.ipa Payload)
 
-      - name: Upload iOS release artifact
+      - name: Build & package dedicated iPad IPA (Tablet UI + Safari minimizable bar)
+        run: |
+          flutter build ios --release --no-codesign --dart-define=MARV_FORM_FACTOR=tablet
+          rm -rf build/ipad-artifact
+          mkdir -p build/ipad-artifact/Payload release-assets
+          cp -r build/ios/iphoneos/Runner.app build/ipad-artifact/Payload/
+          PLIST="build/ipad-artifact/Payload/Runner.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.marv.ipad" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Marv iPad" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UIDeviceFamily" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :UIDeviceFamily array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIDeviceFamily:0 integer 2" "$PLIST"
+          (cd build/ipad-artifact && zip -r ../../release-assets/Marv-ipad-unsigned.ipa Payload)
+
+      - name: Upload iPhone & iPad release artifacts
         uses: actions/upload-artifact@v7
         with:
           name: release-ios
-          path: release-assets/Marv-ios-unsigned.ipa
+          path: |
+            release-assets/Marv-iphone-unsigned.ipa
+            release-assets/Marv-ipad-unsigned.ipa
 
   publish-release:
     needs: [build-android, build-ios]
@@ -128,7 +149,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Download Android & iOS release files
+      - name: Download Android, iPhone & iPad release files
         uses: actions/download-artifact@v8
         with:
           path: dist
@@ -137,7 +158,7 @@ jobs:
       - name: Generate SHA-256 checksums
         run: |
           cd dist
-          sha256sum Marv-android.apk Marv-ios-unsigned.ipa > SHA256SUMS.txt
+          sha256sum Marv-android.apk Marv-iphone-unsigned.ipa Marv-ipad-unsigned.ipa > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -153,8 +174,9 @@ jobs:
           cat << 'EOF' > release-notes.md
           ## Downloads
 
-          - **Android (Universal APK):** `Marv-android.apk` — download directly on your phone and tap to install (enable *Install unknown apps* if prompted).
-          - **iPhone & iPad (Unsigned IPA):** `Marv-ios-unsigned.ipa` — sideload with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), [Sideloadly](https://sideloadly.io/), or Xcode.
+          - **Android (Release APK):** `Marv-android.apk` — download on your Android device and tap to install (enable *Install unknown apps* if prompted).
+          - **iPhone (Dedicated Unsigned IPA, exact Android phone experience):** `Marv-iphone-unsigned.ipa` — sideload with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), [Sideloadly](https://sideloadly.io/), or Xcode.
+          - **iPad (Dedicated Unsigned IPA, Tablet Split View & Safari minimizable bar):** `Marv-ipad-unsigned.ipa` — sideload with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), [Sideloadly](https://sideloadly.io/), or Xcode.
           - **Checksums:** `SHA256SUMS.txt`
 
           ---
@@ -163,13 +185,15 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               dist/Marv-android.apk \
-              dist/Marv-ios-unsigned.ipa \
+              dist/Marv-iphone-unsigned.ipa \
+              dist/Marv-ipad-unsigned.ipa \
               dist/SHA256SUMS.txt \
               --clobber
           else
             gh release create "$TAG" \
               dist/Marv-android.apk \
-              dist/Marv-ios-unsigned.ipa \
+              dist/Marv-iphone-unsigned.ipa \
+              dist/Marv-ipad-unsigned.ipa \
               dist/SHA256SUMS.txt \
               --target "$GITHUB_SHA" \
               --title "Marv $TAG" \

@@ -54,7 +54,13 @@
 	<dict>
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
 		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Marv uses the camera to scan QR codes for sharing API keys and local Wi-Fi transfers.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Marv uses your local Wi-Fi network to transfer your encrypted browser data directly between your devices.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Marv uses Face ID to protect your Private Space.</string>
 	<key>UIApplicationSceneManifest</key>

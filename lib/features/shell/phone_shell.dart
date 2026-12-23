@@ -14,6 +14,7 @@ import '../omnibar/omnibar_overlay.dart';
 import '../page_tools/find_in_page_bar.dart';
 import '../tabs/window_deck_overview.dart';
 import 'widgets/browser_viewport_area.dart';
+import 'widgets/favicon_badge.dart';
 
 /// Dia-inspired Phone Shell (< 768dp):
 /// - Zero-overlap docked bottom pill tray on web pages tinted to the page's bottom color
@@ -251,8 +252,9 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                       onTapAddress: () => ctrl.setOmnibarOpen(true),
                       onTapShield: widget.onOpenSiteInfo,
                       onTapReload: ctrl.reloadOrStop,
+                      onTapNewTab: () =>
+                          ctrl.setOmnibarOpen(true, forNewTab: true),
                       onTapTabs: _openOverviewAnimated,
-                      onTapMenu: widget.onOpenQuickMenu,
                     ),
                   ),
                 ),
@@ -282,7 +284,7 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
             cardSize.height / math.max(1.0, screenSize.height),
           );
           final currentScale = 1.0 - (1.0 - targetScale) * t;
-          final currentRadius = 26.0 * t;
+          final currentRadius = 28.0 * t;
 
           return Stack(
             children: [
@@ -300,6 +302,7 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                           onSelectTab: (_) async {},
                           onDismiss: () {},
                           onCreateNewTab: () async {},
+                          onOpenQuickMenu: widget.onOpenQuickMenu,
                         ),
                       )
                     : const SizedBox.shrink(),
@@ -362,9 +365,10 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                     },
                     onDismiss: _closeOverviewAnimated,
                     onCreateNewTab: () async {
-                      await ctrl.openNewTab();
                       await _closeOverviewAnimated();
+                      ctrl.setOmnibarOpen(true, forNewTab: true);
                     },
+                    onOpenQuickMenu: widget.onOpenQuickMenu,
                   ),
                 ),
 
@@ -508,42 +512,151 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                   ),
                 ),
 
-              // 7. Floating Pill on Blank Start Page (supports pull-up into Window Deck!)
+              // 7. Minimal 3-Button Zero-Tabs Dock (ONLY Group Switch, + New Tab, and ••• Menu — NO search bar!)
               if (!isWebPage && overlaysClosed && t < 0.995)
                 Builder(
                   builder: (context) {
                     if (MediaQuery.viewInsetsOf(context).bottom >= 60) {
                       return const SizedBox.shrink();
                     }
+                    final groups = state.tabGroups;
                     return Positioned(
-                      left: 14,
-                      right: 14,
-                      bottom: bottomSafe + 10,
+                      left: 24,
+                      right: 24,
+                      bottom: bottomSafe + 16,
                       child: Opacity(
                         opacity: (1.0 - t * 2.0).clamp(0.0, 1.0),
                         child: _buildPillGestureWrapper(
                           ctrl: ctrl,
                           collapsed: false,
                           allowSwipeDownCollapse: false,
-                          child: _FloatingBottomPill(
-                            tab: activeTab,
-                            collapsed: false,
-                            pillColor: pillBg,
-                            inkPrimary: palette.inkPrimary,
-                            inkSecondary: palette.inkSecondary,
-                            hairline: palette.hairline,
-                            accent: spaceAccent,
-                            tabCount: state.activeSpaceTabs.length,
-                            isPrivate: state.isPrivateSpaceActive,
-                            showAiButton: aiAvailable,
-                            isDockedTray: false,
-                            onTapAi: aiCtrl.openPanel,
-                            onExpand: () => ctrl.setBottomPillCollapsed(false),
-                            onTapAddress: () => ctrl.setOmnibarOpen(true),
-                            onTapShield: widget.onOpenSiteInfo,
-                            onTapReload: ctrl.reloadOrStop,
-                            onTapTabs: _openOverviewAnimated,
-                            onTapMenu: widget.onOpenQuickMenu,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              // Single-button Tab Group switcher
+                              SizedBox(
+                                width: 52,
+                                height: 52,
+                                child: Material(
+                                  color: palette.surfaceElevated,
+                                  shape: CircleBorder(
+                                    side: BorderSide(
+                                      color: spaceAccent.withValues(alpha: 0.45),
+                                      width: 1.4,
+                                    ),
+                                  ),
+                                  elevation: 3,
+                                  shadowColor: Colors.black.withValues(
+                                    alpha: palette.isDark ? 0.38 : 0.10,
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    key: const ValueKey(
+                                        'empty_group_switch_btn'),
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      if (state.isPrivateSpaceActive &&
+                                          groups.isNotEmpty) {
+                                        ctrl.switchSpace(groups.first.id);
+                                      } else if (groups.length > 1) {
+                                        final curIdx = groups.indexWhere(
+                                          (g) => g.id == state.activeSpaceId,
+                                        );
+                                        final nextIdx =
+                                            (curIdx + 1) % groups.length;
+                                        ctrl.switchSpace(groups[nextIdx].id);
+                                      } else {
+                                        showTabGroupEditorDialog(context, ref);
+                                      }
+                                    },
+                                    onLongPress: () => showTabGroupEditorDialog(
+                                      context,
+                                      ref,
+                                      editing: state.isPrivateSpaceActive
+                                          ? null
+                                          : state.activeSpace,
+                                    ),
+                                    child: Tooltip(
+                                      message:
+                                          'Switch Group (${state.activeSpace.name})',
+                                      child: Icon(
+                                        spaceIconData(
+                                            state.activeSpace.iconName),
+                                        size: 21,
+                                        color: spaceAccent,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                              // Center: + New Tab button (pops up bottom search bar)
+                              SizedBox(
+                                width: 60,
+                                height: 60,
+                                child: Material(
+                                  color: spaceAccent,
+                                  shape: const CircleBorder(),
+                                  elevation: 6,
+                                  shadowColor:
+                                      spaceAccent.withValues(alpha: 0.45),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    key: const ValueKey('empty_new_tab_btn'),
+                                    onTap: () {
+                                      HapticFeedback.lightImpact();
+                                      ctrl.setOmnibarOpen(
+                                        true,
+                                        forNewTab: true,
+                                      );
+                                    },
+                                    child: const Tooltip(
+                                      message: 'New Tab',
+                                      child: Icon(
+                                        Icons.add_rounded,
+                                        size: 28,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+
+                              // Right: ••• Quick Menu (Settings, Library, Private Mode)
+                              SizedBox(
+                                width: 52,
+                                height: 52,
+                                child: Material(
+                                  color: palette.surfaceElevated,
+                                  shape: CircleBorder(
+                                    side: BorderSide(
+                                      color: palette.hairline,
+                                      width: 1.2,
+                                    ),
+                                  ),
+                                  elevation: 3,
+                                  shadowColor: Colors.black.withValues(
+                                    alpha: palette.isDark ? 0.38 : 0.10,
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    key: const ValueKey('empty_more_menu_btn'),
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      widget.onOpenQuickMenu();
+                                    },
+                                    child: Tooltip(
+                                      message: 'Menu & Settings',
+                                      child: Icon(
+                                        Icons.more_horiz_rounded,
+                                        size: 23,
+                                        color: palette.inkPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -551,10 +664,11 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                   },
                 ),
 
-              // 8. Full Omnibar Edit Overlay
-              if (state.omnibarOpen && activeTab != null)
+              // 8. Bottom Popup Omnibar Overlay (for editing URL or creating a New Tab)
+              if (state.omnibarOpen)
                 OmnibarOverlay(
-                  tab: activeTab,
+                  tab: state.omnibarForNewTab ? null : activeTab,
+                  forNewTab: state.omnibarForNewTab || activeTab == null,
                   onClose: () => ctrl.setOmnibarOpen(false),
                 ),
 
@@ -710,8 +824,8 @@ class _FloatingBottomPill extends StatelessWidget {
     required this.onTapAddress,
     required this.onTapShield,
     required this.onTapReload,
+    required this.onTapNewTab,
     required this.onTapTabs,
-    required this.onTapMenu,
   });
 
   final BrowserTab? tab;
@@ -730,8 +844,8 @@ class _FloatingBottomPill extends StatelessWidget {
   final VoidCallback onTapAddress;
   final VoidCallback onTapShield;
   final VoidCallback onTapReload;
+  final VoidCallback onTapNewTab;
   final VoidCallback onTapTabs;
-  final VoidCallback onTapMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -819,22 +933,21 @@ class _FloatingBottomPill extends StatelessWidget {
       ),
       child: Row(
         children: [
-          IconButton(
-            tooltip: 'Site info & Shield',
-            visualDensity: VisualDensity.compact,
-            icon: Icon(
-              tab == null || tab!.isBlank
-                  ? (isPrivate ? Icons.shield_outlined : Icons.search_rounded)
-                  : (tab!.isSecure
-                      ? Icons.verified_user_outlined
-                      : Icons.warning_amber_rounded),
-              size: 19,
-              color: tab == null || tab!.isBlank
-                  ? accent
-                  : (tab!.isSecure ? palette.shieldGreen : palette.dangerRed),
-            ),
-            onPressed: tab == null || tab!.isBlank ? onTapAddress : onTapShield,
-          ),
+          if (tab != null && !tab!.isBlank)
+            IconButton(
+              tooltip: 'Site info & Shield',
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                tab!.isSecure
+                    ? Icons.verified_user_outlined
+                    : Icons.warning_amber_rounded,
+                size: 19,
+                color: tab!.isSecure ? palette.shieldGreen : palette.dangerRed,
+              ),
+              onPressed: onTapShield,
+            )
+          else
+            const SizedBox(width: 10),
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -889,13 +1002,27 @@ class _FloatingBottomPill extends StatelessWidget {
               ),
               onPressed: onTapAi,
             ),
+          IconButton(
+            key: const ValueKey('bottom_new_tab_btn'),
+            tooltip: 'New Tab',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              Icons.add_rounded,
+              size: 22,
+              color: inkPrimary,
+            ),
+            onPressed: () {
+              HapticFeedback.lightImpact();
+              onTapNewTab();
+            },
+          ),
           GestureDetector(
             key: const ValueKey('tab_counter_pill'),
             onTap: onTapTabs,
             child: Container(
               width: 28,
               height: 28,
-              margin: const EdgeInsets.symmetric(horizontal: 2),
+              margin: const EdgeInsets.only(left: 2, right: 6),
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(9),
@@ -913,16 +1040,6 @@ class _FloatingBottomPill extends StatelessWidget {
                 ),
               ),
             ),
-          ),
-          IconButton(
-            tooltip: 'More',
-            visualDensity: VisualDensity.compact,
-            icon: Icon(
-              Icons.more_horiz_rounded,
-              size: 21,
-              color: inkSecondary,
-            ),
-            onPressed: onTapMenu,
           ),
         ],
       ),

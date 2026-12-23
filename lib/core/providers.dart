@@ -10,9 +10,12 @@ import '../features/downloads/download_controller.dart';
 import '../features/omnibar/omnibar_parser.dart';
 import '../features/tabs/browser_controller.dart';
 import 'backup/backup_service.dart';
+import 'backup/browser_data_importer.dart';
 import 'database/marv_database.dart';
 import 'models/browser_models.dart';
 import 'security/os_bridge.dart';
+import 'security/password_vault.dart';
+import 'transfer/wifi_transfer_service.dart';
 
 final databaseProvider = Provider<MarvDatabase>((ref) {
   throw UnimplementedError('MarvDatabase must be overridden in ProviderScope');
@@ -36,6 +39,14 @@ final backupServiceProvider = Provider<BackupService>((ref) {
   return BackupService();
 });
 
+final browserDataImporterProvider = Provider<BrowserDataImporter>((ref) {
+  return BrowserDataImporter();
+});
+
+final wifiTransferServiceProvider = Provider<WifiTransferService>((ref) {
+  return WifiTransferService();
+});
+
 final liveSuggestionServiceProvider = Provider<LiveSuggestionService>((ref) {
   return LiveSuggestionService();
 });
@@ -46,6 +57,10 @@ final bridgeScriptProvider = Provider<String>((ref) {
 
 final aiKeyVaultProvider = Provider<AiKeyVault>((ref) {
   return AiKeyVault();
+});
+
+final passwordVaultProvider = Provider<PasswordVault>((ref) {
+  return PasswordVault();
 });
 
 final tabContentCacheProvider = Provider<TabContentCache>((ref) {

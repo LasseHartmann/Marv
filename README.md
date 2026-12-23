@@ -10,12 +10,14 @@ A calm, Dia-inspired mobile and tablet AI browser for **Android**, **iPhone**, a
 
 Get the latest prebuilt installers directly from [GitHub Releases](https://github.com/LasseHartmann/Marv/releases/latest):
 
-- **Android (Universal Release APK):** [Download `Marv-android.apk`](https://github.com/LasseHartmann/Marv/releases/latest/download/Marv-android.apk)
-  - Download on your Android device (Android 7.0 / API 24+) and tap to install.
-- **iPhone & iPad (Unsigned IPA, iOS 15+):** [Download `Marv-ios-unsigned.ipa`](https://github.com/LasseHartmann/Marv/releases/latest/download/Marv-ios-unsigned.ipa)
+- **Android (Release APK, API 24+):** [Download `Marv-android.apk`](https://github.com/LasseHartmann/Marv/releases/latest/download/Marv-android.apk)
+  - Download on your Android device and tap to install.
+- **iPhone (Dedicated Unsigned IPA, iOS 15+ — exact Android phone UI):** [Download `Marv-iphone-unsigned.ipa`](https://github.com/LasseHartmann/Marv/releases/latest/download/Marv-iphone-unsigned.ipa)
+  - Sideload with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), [Sideloadly](https://sideloadly.io/), or Xcode.
+- **iPad (Dedicated Unsigned IPA, iPadOS 15+ — Split View & Safari minimizable bar):** [Download `Marv-ipad-unsigned.ipa`](https://github.com/LasseHartmann/Marv/releases/latest/download/Marv-ipad-unsigned.ipa)
   - Sideload with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), [Sideloadly](https://sideloadly.io/), or Xcode.
 
-> To cut a new release, push a version tag (e.g. `git tag v1.0.1 && git push origin v1.0.1`) or trigger **Release (Android APK & iOS IPA)** from the **Actions** tab.
+> To cut a new release, push a version tag (e.g. `git tag v1.1.0 && git push origin v1.1.0`) or trigger **Release (Android APK, iPhone IPA & iPad IPA)** from the **Actions** tab.
 
 ## Highlights
 

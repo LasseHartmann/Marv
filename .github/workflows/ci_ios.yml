@@ -26,18 +26,42 @@ jobs:
       - name: Analyze
         run: flutter analyze
 
-      - name: Build iOS & iPadOS (no-codesign)
-        run: flutter build ios --release --no-codesign
-
-      - name: Package unsigned .app archive
+      - name: Build dedicated iPhone app (exact Android phone UI)
         run: |
-          mkdir -p build/ios-artifact/Payload
-          cp -r build/ios/iphoneos/Runner.app build/ios-artifact/Payload/
-          cd build/ios-artifact
-          zip -r Marv-unsigned.ipa Payload
+          flutter build ios --release --no-codesign --dart-define=MARV_FORM_FACTOR=phone
+          rm -rf build/iphone-artifact
+          mkdir -p build/iphone-artifact/Payload
+          cp -r build/ios/iphoneos/Runner.app build/iphone-artifact/Payload/
+          PLIST="build/iphone-artifact/Payload/Runner.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.marv.iphone" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Marv" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UIDeviceFamily" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :UIDeviceFamily array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIDeviceFamily:0 integer 1" "$PLIST"
+          (cd build/iphone-artifact && zip -r Marv-iphone-unsigned.ipa Payload)
 
-      - name: Upload unsigned IPA artifact
+      - name: Build dedicated iPad app (Tablet UI + Safari minimizable bar)
+        run: |
+          flutter build ios --release --no-codesign --dart-define=MARV_FORM_FACTOR=tablet
+          rm -rf build/ipad-artifact
+          mkdir -p build/ipad-artifact/Payload
+          cp -r build/ios/iphoneos/Runner.app build/ipad-artifact/Payload/
+          PLIST="build/ipad-artifact/Payload/Runner.app/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.marv.ipad" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Marv iPad" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Delete :UIDeviceFamily" "$PLIST" || true
+          /usr/libexec/PlistBuddy -c "Add :UIDeviceFamily array" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIDeviceFamily:0 integer 2" "$PLIST"
+          (cd build/ipad-artifact && zip -r Marv-ipad-unsigned.ipa Payload)
+
+      - name: Upload unsigned iPhone IPA artifact
         uses: actions/upload-artifact@v7
         with:
-          name: marv-ios-unsigned-ipa
-          path: build/ios-artifact/Marv-unsigned.ipa
+          name: marv-iphone-unsigned-ipa
+          path: build/iphone-artifact/Marv-iphone-unsigned.ipa
+
+      - name: Upload unsigned iPad IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: marv-ipad-unsigned-ipa
+          path: build/ipad-artifact/Marv-ipad-unsigned.ipa

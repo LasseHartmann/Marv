@@ -53,7 +53,10 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
         opaque: true,
         transitionDuration: const Duration(milliseconds: 220),
         reverseTransitionDuration: const Duration(milliseconds: 180),
-        pageBuilder: (_, _, _) => TabSwitcherSheet(isTablet: isTablet),
+        pageBuilder: (_, _, _) => TabSwitcherSheet(
+          isTablet: isTablet,
+          onOpenQuickMenu: _openPhoneQuickMenu,
+        ),
         transitionsBuilder: (_, anim, _, child) => FadeTransition(
           opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
           child: child,
@@ -139,14 +142,23 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
     );
   }
 
+  static const String _formFactorOverride = String.fromEnvironment(
+    'MARV_FORM_FACTOR',
+    defaultValue: 'auto',
+  );
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(browserControllerProvider);
     final ctrl = ref.read(browserControllerProvider.notifier);
     final width = MediaQuery.sizeOf(context).width;
-    final isTablet = width >= 768;
+    final isTablet = switch (_formFactorOverride) {
+      'phone' => false,
+      'tablet' => true,
+      _ => width >= 768,
+    };
 
-    ctrl.updatePoolCapacityForScreen(width);
+    ctrl.updatePoolCapacityForScreen(isTablet ? 1024 : 390);
 
     if (!state.isInitialized) {
       return Scaffold(
@@ -326,7 +338,8 @@ class _PhoneQuickMenuSheet extends ConsumerWidget {
                   label: 'New Tab',
                   onTap: () {
                     Navigator.pop(context);
-                    ctrl.openNewTab();
+                    ctrl.setTabOverviewOpen(false);
+                    ctrl.setOmnibarOpen(true, forNewTab: true);
                   },
                 ),
                 _CircleMenuButton(
