@@ -1,0 +1,20 @@
+[
+  {
+    "trigger": {
+      "url-filter": "^https?://([a-z0-9-]+\\.)?(doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com|google-analytics\\.com|googletagmanager\\.com|amazon-adsystem\\.com|criteo\\.(com|net)|taboola\\.com|outbrain\\.com|adnxs\\.com|rubiconproject\\.com|pubmatic\\.com|openx\\.net|adsrvr\\.org|adroll\\.com|scorecardresearch\\.com|quantserve\\.com|hotjar\\.(com|io)|moatads\\.com|teads\\.tv|triplelift\\.com|sharethrough\\.com|clarity\\.ms|fullstory\\.com|mixpanel\\.com|amplitude\\.com|bat\\.bing\\.com|ads-twitter\\.com|analytics\\.tiktok\\.com|connect\\.facebook\\.net|popads\\.net|popcash\\.net|propellerads\\.com|exoclick\\.com|adsterra\\.com|skimresources\\.com|bluekai\\.com|demdex\\.net|omtrdc\\.net|liveramp\\.com|permutive\\.com|crwdcntrl\\.net|id5-sync\\.com|imasdk\\.googleapis\\.com)(/|$)",
+      "load-type": ["third-party"]
+    },
+    "action": {
+      "type": "block"
+    }
+  },
+  {
+    "trigger": {
+      "url-filter": ".*"
+    },
+    "action": {
+      "type": "css-display-none",
+      "selector": "ins.adsbygoogle, [id^='google_ads_iframe'], [id^='div-gpt-ad'], .taboola-widget, .OUTBRAIN, [data-ad-slot], .ad-banner, .sponsored-ad"
+    }
+  }
+]

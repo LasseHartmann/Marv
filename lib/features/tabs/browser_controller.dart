@@ -1,0 +1,1343 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/database/marv_database.dart';
+import '../../core/models/browser_models.dart';
+import '../../core/security/os_bridge.dart';
+import '../../core/utils/url_utils.dart';
+import '../../engine/marv_page_session.dart';
+import '../../engine/tab_pool_manager.dart';
+import '../adblock/adblock_engine.dart';
+import '../omnibar/omnibar_parser.dart';
+
+class BrowserState {
+  const BrowserState({
+    this.isInitialized = false,
+    this.spaces = const [],
+    this.activeSpaceId = MarvDatabase.personalSpaceId,
+    this.tabs = const [],
+    this.activeTabId,
+    this.splitSecondaryTabId,
+    this.splitFocusedSecondary = false,
+    this.splitRatio = 0.5,
+    this.sidebarOpen = false,
+    this.aiPanelOpen = false,
+    this.hotTabIds = const [],
+    this.bookmarks = const [],
+    this.readingList = const [],
+    this.searchEngines = const [],
+    this.siteSettings = const {},
+    this.appSettings = const AppSettings(),
+    this.privateSpaceLocked = false,
+    this.privacyCurtainActive = false,
+    this.findInPageOpen = false,
+    this.findQuery = '',
+    this.findActiveMatch = 0,
+    this.findTotalMatches = 0,
+    this.omnibarOpen = false,
+    this.bottomPillCollapsed = false,
+    this.recentlyClosedTabs = const [],
+    this.activeSelectionText = '',
+  });
+
+  final bool isInitialized;
+  final List<BrowserSpace> spaces;
+  final String activeSpaceId;
+  final List<BrowserTab> tabs;
+  final String? activeTabId;
+  final String? splitSecondaryTabId;
+  final bool splitFocusedSecondary;
+  final double splitRatio;
+  final bool sidebarOpen;
+  final bool aiPanelOpen; // Reserved Phase 2 iPad right-hand AI panel slot
+  final List<String> hotTabIds;
+  final List<BookmarkItem> bookmarks;
+  final List<ReadingListItem> readingList;
+  final List<SearchEngineConfig> searchEngines;
+  final Map<String, SiteSettings> siteSettings;
+  final AppSettings appSettings;
+  final bool privateSpaceLocked;
+  final bool privacyCurtainActive;
+  final bool findInPageOpen;
+  final String findQuery;
+  final int findActiveMatch;
+  final int findTotalMatches;
+  final bool omnibarOpen;
+  final bool bottomPillCollapsed;
+  final List<BrowserTab> recentlyClosedTabs;
+  final String activeSelectionText;
+
+  BrowserSpace get activeSpace => spaces.firstWhere(
+        (s) => s.id == activeSpaceId,
+        orElse: () => spaces.isNotEmpty
+            ? spaces.first
+            : BrowserSpace(
+                id: MarvDatabase.personalSpaceId,
+                name: 'Personal',
+                iconName: 'compass',
+                accentColorValue: 0xFF3E63DD,
+                sortOrder: 0,
+                createdAt: 0,
+                updatedAt: 0,
+              ),
+      );
+
+  bool get isPrivateSpaceActive => activeSpace.isPrivate;
+
+  List<BrowserTab> get activeSpaceTabs => tabs
+      .where((t) => t.spaceId == activeSpaceId && !t.isArchived)
+      .toList();
+
+  List<BrowserTab> get archivedTabs =>
+      tabs.where((t) => t.isArchived && !t.isPrivate).toList();
+
+  BrowserTab? get activeTab => tabById(activeTabId);
+  BrowserTab? get splitSecondaryTab => tabById(splitSecondaryTabId);
+
+  /// The tab currently targeted by omnibar, find-in-page, and keyboard shortcuts.
+  BrowserTab? get focusedTab =>
+      (splitSecondaryTabId != null && splitFocusedSecondary)
+          ? splitSecondaryTab ?? activeTab
+          : activeTab;
+
+  bool get isSplitViewActive =>
+      splitSecondaryTabId != null &&
+      splitSecondaryTab != null &&
+      splitSecondaryTabId != activeTabId;
+
+  BrowserTab? tabById(String? id) {
+    if (id == null) return null;
+    for (final t in tabs) {
+      if (t.id == id) return t;
+    }
+    return null;
+  }
+
+  List<BookmarkItem> favoritesForSpace(String spaceId) => bookmarks
+      .where((b) =>
+          b.isFavorite &&
+          !b.isFolder &&
+          (b.spaceId == null || b.spaceId == spaceId))
+      .toList();
+
+  SearchEngineConfig get defaultSearchEngine => searchEngines.firstWhere(
+        (e) => e.isDefault,
+        orElse: () => searchEngines.isNotEmpty
+            ? searchEngines.first
+            : SearchEngineConfig(
+                id: 'se-google',
+                name: 'Google',
+                bang: 'g',
+                queryTemplate: 'https://www.google.com/search?q={query}',
+                suggestTemplate:
+                    'https://suggestqueries.google.com/complete/search?client=firefox&q={query}',
+                isDefault: true,
+                isBuiltIn: true,
+                updatedAt: 0,
+              ),
+      );
+
+  bool isShieldEnabledForHost(String host) {
+    if (!appSettings.adblockGlobalEnabled) return false;
+    if (host.isEmpty) return true;
+    return siteSettings[host.toLowerCase()]?.adblockEnabled ?? true;
+  }
+
+  double zoomForHost(String host) {
+    if (host.isEmpty) return 1.0;
+    return siteSettings[host.toLowerCase()]?.zoomScale ?? 1.0;
+  }
+
+  Set<String> get allowedAdblockDomains => siteSettings.values
+      .where((s) => !s.adblockEnabled)
+      .map((s) => s.domain)
+      .toSet();
+
+  BrowserState copyWith({
+    bool? isInitialized,
+    List<BrowserSpace>? spaces,
+    String? activeSpaceId,
+    List<BrowserTab>? tabs,
+    String? activeTabId,
+    bool clearActiveTab = false,
+    String? splitSecondaryTabId,
+    bool clearSplitSecondary = false,
+    bool? splitFocusedSecondary,
+    double? splitRatio,
+    bool? sidebarOpen,
+    bool? aiPanelOpen,
+    List<String>? hotTabIds,
+    List<BookmarkItem>? bookmarks,
+    List<ReadingListItem>? readingList,
+    List<SearchEngineConfig>? searchEngines,
+    Map<String, SiteSettings>? siteSettings,
+    AppSettings? appSettings,
+    bool? privateSpaceLocked,
+    bool? privacyCurtainActive,
+    bool? findInPageOpen,
+    String? findQuery,
+    int? findActiveMatch,
+    int? findTotalMatches,
+    bool? omnibarOpen,
+    bool? bottomPillCollapsed,
+    List<BrowserTab>? recentlyClosedTabs,
+    String? activeSelectionText,
+  }) {
+    return BrowserState(
+      isInitialized: isInitialized ?? this.isInitialized,
+      spaces: spaces ?? this.spaces,
+      activeSpaceId: activeSpaceId ?? this.activeSpaceId,
+      tabs: tabs ?? this.tabs,
+      activeTabId: clearActiveTab ? null : (activeTabId ?? this.activeTabId),
+      splitSecondaryTabId: clearSplitSecondary
+          ? null
+          : (splitSecondaryTabId ?? this.splitSecondaryTabId),
+      splitFocusedSecondary:
+          splitFocusedSecondary ?? this.splitFocusedSecondary,
+      splitRatio: splitRatio ?? this.splitRatio,
+      sidebarOpen: sidebarOpen ?? this.sidebarOpen,
+      aiPanelOpen: aiPanelOpen ?? this.aiPanelOpen,
+      hotTabIds: hotTabIds ?? this.hotTabIds,
+      bookmarks: bookmarks ?? this.bookmarks,
+      readingList: readingList ?? this.readingList,
+      searchEngines: searchEngines ?? this.searchEngines,
+      siteSettings: siteSettings ?? this.siteSettings,
+      appSettings: appSettings ?? this.appSettings,
+      privateSpaceLocked: privateSpaceLocked ?? this.privateSpaceLocked,
+      privacyCurtainActive: privacyCurtainActive ?? this.privacyCurtainActive,
+      findInPageOpen: findInPageOpen ?? this.findInPageOpen,
+      findQuery: findQuery ?? this.findQuery,
+      findActiveMatch: findActiveMatch ?? this.findActiveMatch,
+      findTotalMatches: findTotalMatches ?? this.findTotalMatches,
+      omnibarOpen: omnibarOpen ?? this.omnibarOpen,
+      bottomPillCollapsed: bottomPillCollapsed ?? this.bottomPillCollapsed,
+      recentlyClosedTabs: recentlyClosedTabs ?? this.recentlyClosedTabs,
+      activeSelectionText: activeSelectionText ?? this.activeSelectionText,
+    );
+  }
+}
+
+class BrowserController extends StateNotifier<BrowserState> {
+  BrowserController({
+    required MarvDatabase db,
+    required AdblockEngine adblock,
+    required OsBridge osBridge,
+  })  : _db = db,
+        _adblock = adblock,
+        _osBridge = osBridge,
+        super(const BrowserState());
+
+  final MarvDatabase _db;
+  final AdblockEngine _adblock;
+  final OsBridge _osBridge;
+  final TabPoolManager _pool = TabPoolManager(maxHotTabs: 5);
+
+  /// Active live page sessions — doubles as the Phase 2 TabContextRegistry!
+  final Map<String, MarvPageSession> _sessions = {};
+  StreamSubscription<String>? _incomingUrlSub;
+  static const _uuid = Uuid();
+
+  MarvPageSession? sessionFor(String? tabId) =>
+      tabId == null ? null : _sessions[tabId];
+
+  MarvPageSession? get focusedSession => sessionFor(state.focusedTab?.id);
+
+  /// Phase 2 seam: exposes all currently live sessions for multi-tab AI context.
+  Map<String, MarvPageSession> get liveSessions => Map.unmodifiable(_sessions);
+
+  Future<void> initialize() async {
+    final spaces = await _db.getSpaces();
+    final persistedTabs = await _db.getPersistedTabs(includeArchived: true);
+    final bookmarks = await _db.getBookmarks();
+    final readingList = await _db.getReadingList();
+    final searchEngines = await _db.getSearchEngines();
+    final siteList = await _db.getAllSiteSettings();
+    final appSettings = await _db.getAppSettings();
+
+    final siteMap = {for (final s in siteList) s.domain.toLowerCase(): s};
+    final initialSpaceId = spaces.isNotEmpty
+        ? spaces.first.id
+        : MarvDatabase.personalSpaceId;
+
+    var tabs = List<BrowserTab>.from(persistedTabs);
+
+    // Run optional auto-archive sweep for untouched non-pinned tabs
+    tabs = await _applyAutoArchive(tabs, spaces, appSettings);
+
+    // Ensure initial Space always has at least one open tab
+    final activeSpaceOpen = tabs
+        .where((t) => t.spaceId == initialSpaceId && !t.isArchived)
+        .toList();
+    String activeTabId;
+    if (activeSpaceOpen.isEmpty) {
+      final firstTab = _createTabModel(spaceId: initialSpaceId);
+      tabs.add(firstTab);
+      await _db.upsertTab(firstTab);
+      activeTabId = firstTab.id;
+    } else {
+      activeSpaceOpen.sort((a, b) => b.lastActiveAt.compareTo(a.lastActiveAt));
+      activeTabId = activeSpaceOpen.first.id;
+    }
+
+    _syncPoolPins(activeTabId, null);
+    _pool.touch(activeTabId);
+
+    state = state.copyWith(
+      isInitialized: true,
+      spaces: spaces,
+      activeSpaceId: initialSpaceId,
+      tabs: tabs,
+      activeTabId: activeTabId,
+      hotTabIds: _pool.hotTabIds,
+      bookmarks: bookmarks,
+      readingList: readingList,
+      searchEngines: searchEngines,
+      siteSettings: siteMap,
+      appSettings: appSettings,
+    );
+
+    // Handle Android Default Browser / marv:// incoming URLs
+    final initialUrl = await _osBridge.consumeInitialUrl();
+    if (initialUrl != null) {
+      await handleIncomingExternalUrl(initialUrl);
+    }
+    _incomingUrlSub?.cancel();
+    _incomingUrlSub = _osBridge.incomingUrls.listen(handleIncomingExternalUrl);
+  }
+
+  Future<List<BrowserTab>> _applyAutoArchive(
+    List<BrowserTab> tabs,
+    List<BrowserSpace> spaces,
+    AppSettings settings,
+  ) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final spaceHours = {
+      for (final s in spaces)
+        s.id: s.autoArchiveHours > 0
+            ? s.autoArchiveHours
+            : settings.defaultAutoArchiveHours,
+    };
+    final result = <BrowserTab>[];
+    for (final tab in tabs) {
+      final hours = spaceHours[tab.spaceId] ?? 0;
+      if (hours > 0 &&
+          !tab.isPinned &&
+          !tab.isArchived &&
+          !tab.isBlank &&
+          !tab.isPrivate) {
+        final ageMs = now - tab.lastActiveAt;
+        if (ageMs > hours * 3600 * 1000) {
+          final archived = tab.copyWith(isArchived: true, updatedAt: now);
+          await _db.upsertTab(archived);
+          result.add(archived);
+          continue;
+        }
+      }
+      result.add(tab);
+    }
+    return result;
+  }
+
+  void updatePoolCapacityForScreen(double width) {
+    final desired = width >= 768 ? 8 : 5;
+    if (_pool.maxHotTabs != desired) {
+      _pool.updateCapacity(desired);
+    }
+  }
+
+  void registerSession(String tabId, MarvPageSession session) {
+    _sessions[tabId] = session;
+  }
+
+  void unregisterSession(String tabId) {
+    _sessions.remove(tabId);
+  }
+
+  // ---- Incoming OS Links ----
+
+  Future<void> handleIncomingExternalUrl(String rawUrl) async {
+    String target = rawUrl;
+    if (rawUrl.startsWith('marv://open?url=')) {
+      target = Uri.decodeComponent(rawUrl.substring('marv://open?url='.length));
+    } else if (rawUrl.startsWith('marv://')) {
+      return;
+    }
+    await openNewTab(url: target, switchToTab: true);
+  }
+
+  // ---- App Lifecycle & Private Space Security ----
+
+  Future<void> onAppLifecycleChanged(AppLifecycleState lifecycle) async {
+    if (lifecycle == AppLifecycleState.inactive ||
+        lifecycle == AppLifecycleState.paused) {
+      if (state.isPrivateSpaceActive) {
+        state = state.copyWith(
+          privacyCurtainActive: true,
+          privateSpaceLocked: state.appSettings.privateBiometricLock
+              ? true
+              : state.privateSpaceLocked,
+        );
+      }
+      // Capture thumbnail for active tab on backgrounding
+      await _captureThumbnailForTab(state.activeTabId);
+    } else if (lifecycle == AppLifecycleState.resumed) {
+      state = state.copyWith(privacyCurtainActive: false);
+    }
+  }
+
+  Future<bool> unlockPrivateSpace() async {
+    final ok = await _osBridge.authenticatePrivateSpace();
+    if (ok) {
+      state = state.copyWith(privateSpaceLocked: false);
+    }
+    return ok;
+  }
+
+  // ---- Spaces ----
+
+  Future<void> switchSpace(String spaceId) async {
+    if (spaceId == state.activeSpaceId) return;
+    final targetSpace = state.spaces.firstWhere(
+      (s) => s.id == spaceId,
+      orElse: () => state.activeSpace,
+    );
+
+    await _captureThumbnailForTab(state.activeTabId);
+
+    var tabs = List<BrowserTab>.from(state.tabs);
+    final spaceTabs =
+        tabs.where((t) => t.spaceId == spaceId && !t.isArchived).toList();
+    String nextTabId;
+    if (spaceTabs.isEmpty) {
+      final created = _createTabModel(
+        spaceId: spaceId,
+        isPrivate: targetSpace.isPrivate,
+      );
+      tabs.add(created);
+      if (!created.isPrivate) await _db.upsertTab(created);
+      nextTabId = created.id;
+    } else {
+      spaceTabs.sort((a, b) => b.lastActiveAt.compareTo(a.lastActiveAt));
+      nextTabId = spaceTabs.first.id;
+    }
+
+    _syncPoolPins(nextTabId, null);
+    final evicted = _pool.touch(nextTabId);
+    await _handleEvictions(evicted);
+
+    await _osBridge.setSecureFlag(targetSpace.isPrivate);
+
+    final shouldLock =
+        targetSpace.isPrivate && state.appSettings.privateBiometricLock;
+
+    state = state.copyWith(
+      activeSpaceId: spaceId,
+      tabs: tabs,
+      activeTabId: nextTabId,
+      clearSplitSecondary: true,
+      splitFocusedSecondary: false,
+      hotTabIds: _pool.hotTabIds,
+      privateSpaceLocked: shouldLock,
+      findInPageOpen: false,
+      bottomPillCollapsed: false,
+    );
+  }
+
+  Future<BrowserSpace> createSpace({
+    required String name,
+    required String iconName,
+    required int accentColorValue,
+    int autoArchiveHours = 0,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final nonPrivateCount = state.spaces.where((s) => !s.isPrivate).length;
+    final space = BrowserSpace(
+      id: _uuid.v4(),
+      name: name.trim().isEmpty ? 'Space' : name.trim(),
+      iconName: iconName,
+      accentColorValue: accentColorValue,
+      sortOrder: nonPrivateCount,
+      autoArchiveHours: autoArchiveHours,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await _db.upsertSpace(space);
+    final spaces = await _db.getSpaces();
+    state = state.copyWith(spaces: spaces);
+    await switchSpace(space.id);
+    return space;
+  }
+
+  Future<void> updateSpace(BrowserSpace updated) async {
+    final stamped = updated.copyWith(
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _db.upsertSpace(stamped);
+    final spaces = await _db.getSpaces();
+    state = state.copyWith(spaces: spaces);
+  }
+
+  Future<void> deleteSpace(String spaceId) async {
+    if (spaceId == MarvDatabase.personalSpaceId ||
+        spaceId == MarvDatabase.privateSpaceId) {
+      return;
+    }
+    final toRemoveIds =
+        state.tabs.where((t) => t.spaceId == spaceId).map((t) => t.id).toList();
+    _pool.removeAll(toRemoveIds);
+    for (final id in toRemoveIds) {
+      _sessions.remove(id);
+    }
+    await _db.deleteSpace(spaceId);
+    final spaces = await _db.getSpaces();
+    final remainingTabs = state.tabs.where((t) => t.spaceId != spaceId).toList();
+    state = state.copyWith(
+      spaces: spaces,
+      tabs: remainingTabs,
+      hotTabIds: _pool.hotTabIds,
+    );
+    if (state.activeSpaceId == spaceId) {
+      await switchSpace(MarvDatabase.personalSpaceId);
+    }
+  }
+
+  // ---- Tabs & Split View ----
+
+  BrowserTab _createTabModel({
+    required String spaceId,
+    String url = '',
+    String title = 'New Tab',
+    bool isPrivate = false,
+  }) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return BrowserTab(
+      id: _uuid.v4(),
+      spaceId: spaceId,
+      url: url,
+      title: title,
+      isPrivate: isPrivate,
+      isSecure: UrlUtils.isSecureUrl(url),
+      lastActiveAt: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+  }
+
+  Future<BrowserTab> openNewTab({
+    String url = '',
+    String? spaceId,
+    bool switchToTab = true,
+    bool inSplitSecondary = false,
+  }) async {
+    final targetSpaceId = spaceId ?? state.activeSpaceId;
+    final targetSpace = state.spaces.firstWhere(
+      (s) => s.id == targetSpaceId,
+      orElse: () => state.activeSpace,
+    );
+    final tab = _createTabModel(
+      spaceId: targetSpaceId,
+      url: url,
+      title: url.isEmpty ? 'New Tab' : UrlUtils.displayDomain(url),
+      isPrivate: targetSpace.isPrivate,
+    );
+
+    if (!tab.isPrivate) {
+      await _db.upsertTab(tab);
+    }
+
+    final tabs = [...state.tabs, tab];
+    if (inSplitSecondary) {
+      _syncPoolPins(state.activeTabId, tab.id);
+      final evicted = _pool.touch(tab.id);
+      await _handleEvictions(evicted);
+      state = state.copyWith(
+        tabs: tabs,
+        splitSecondaryTabId: tab.id,
+        splitFocusedSecondary: true,
+        hotTabIds: _pool.hotTabIds,
+      );
+      return tab;
+    }
+
+    if (switchToTab) {
+      await _captureThumbnailForTab(state.activeTabId);
+      _syncPoolPins(tab.id, state.splitSecondaryTabId);
+      final evicted = _pool.touch(tab.id);
+      await _handleEvictions(evicted);
+      state = state.copyWith(
+        activeSpaceId: targetSpaceId,
+        tabs: tabs,
+        activeTabId: tab.id,
+        splitFocusedSecondary: false,
+        hotTabIds: _pool.hotTabIds,
+        bottomPillCollapsed: false,
+        findInPageOpen: false,
+      );
+    } else {
+      state = state.copyWith(tabs: tabs);
+    }
+    return tab;
+  }
+
+  Future<void> selectTab(String tabId, {bool inSecondaryPane = false}) async {
+    final tab = state.tabById(tabId);
+    if (tab == null) return;
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final updatedTab = tab.copyWith(
+      isArchived: false,
+      lastActiveAt: now,
+      updatedAt: now,
+    );
+    if (!updatedTab.isPrivate) await _db.upsertTab(updatedTab);
+
+    final updatedTabs = [
+      for (final t in state.tabs)
+        if (t.id == tabId) updatedTab else t,
+    ];
+
+    if (inSecondaryPane) {
+      if (tabId == state.activeTabId) return;
+      _syncPoolPins(state.activeTabId, tabId);
+      final evicted = _pool.touch(tabId);
+      await _handleEvictions(evicted);
+      state = state.copyWith(
+        tabs: updatedTabs,
+        splitSecondaryTabId: tabId,
+        splitFocusedSecondary: true,
+        hotTabIds: _pool.hotTabIds,
+      );
+      return;
+    }
+
+    await _captureThumbnailForTab(state.activeTabId);
+
+    final clearSplit = state.splitSecondaryTabId == tabId;
+    _syncPoolPins(tabId, clearSplit ? null : state.splitSecondaryTabId);
+    final evicted = _pool.touch(tabId);
+    await _handleEvictions(evicted);
+
+    final targetSpace = state.spaces.firstWhere(
+      (s) => s.id == tab.spaceId,
+      orElse: () => state.activeSpace,
+    );
+    await _osBridge.setSecureFlag(targetSpace.isPrivate);
+
+    state = state.copyWith(
+      activeSpaceId: tab.spaceId,
+      tabs: updatedTabs,
+      activeTabId: tabId,
+      clearSplitSecondary: clearSplit,
+      splitFocusedSecondary: false,
+      hotTabIds: _pool.hotTabIds,
+      bottomPillCollapsed: false,
+      findInPageOpen: false,
+    );
+  }
+
+  Future<void> switchAdjacentTab(int delta) async {
+    final spaceTabs = state.activeSpaceTabs;
+    if (spaceTabs.length <= 1 || state.activeTabId == null) return;
+    final idx = spaceTabs.indexWhere((t) => t.id == state.activeTabId);
+    if (idx == -1) return;
+    final nextIdx = (idx + delta).clamp(0, spaceTabs.length - 1);
+    if (nextIdx != idx) {
+      await selectTab(spaceTabs[nextIdx].id);
+    }
+  }
+
+  Future<void> selectTabByIndex(int zeroBasedIndex) async {
+    final spaceTabs = state.activeSpaceTabs;
+    if (zeroBasedIndex < 0 || zeroBasedIndex >= spaceTabs.length) return;
+    await selectTab(spaceTabs[zeroBasedIndex].id);
+  }
+
+  Future<BrowserTab?> closeTab(String tabId) async {
+    final tab = state.tabById(tabId);
+    if (tab == null) return null;
+
+    _pool.remove(tabId);
+    _sessions.remove(tabId);
+    if (!tab.isPrivate) {
+      await _db.deleteTab(tabId);
+    }
+
+    final closedStack = tab.isPrivate || tab.isBlank
+        ? state.recentlyClosedTabs
+        : [tab, ...state.recentlyClosedTabs].take(15).toList();
+
+    var remaining = state.tabs.where((t) => t.id != tabId).toList();
+    String? nextActiveId = state.activeTabId;
+    String? nextSplitId = state.splitSecondaryTabId;
+
+    if (nextSplitId == tabId) {
+      nextSplitId = null;
+    }
+
+    if (nextActiveId == tabId) {
+      final sameSpace = remaining
+          .where((t) => t.spaceId == tab.spaceId && !t.isArchived)
+          .toList();
+      if (sameSpace.isEmpty) {
+        final replacement = _createTabModel(
+          spaceId: tab.spaceId,
+          isPrivate: tab.isPrivate,
+        );
+        remaining.add(replacement);
+        if (!replacement.isPrivate) await _db.upsertTab(replacement);
+        nextActiveId = replacement.id;
+      } else {
+        sameSpace.sort((a, b) => b.lastActiveAt.compareTo(a.lastActiveAt));
+        nextActiveId = sameSpace.first.id;
+      }
+      _pool.touch(nextActiveId);
+    }
+
+    _syncPoolPins(nextActiveId, nextSplitId);
+
+    state = state.copyWith(
+      tabs: remaining,
+      activeTabId: nextActiveId,
+      splitSecondaryTabId: nextSplitId,
+      clearSplitSecondary: nextSplitId == null,
+      splitFocusedSecondary:
+          nextSplitId != null && state.splitFocusedSecondary,
+      hotTabIds: _pool.hotTabIds,
+      recentlyClosedTabs: closedStack,
+      findInPageOpen: false,
+    );
+    return tab;
+  }
+
+  Future<void> reopenLastClosedTab() async {
+    if (state.recentlyClosedTabs.isEmpty) return;
+    final restored = state.recentlyClosedTabs.first;
+    final rest = state.recentlyClosedTabs.skip(1).toList();
+    state = state.copyWith(recentlyClosedTabs: rest);
+    await openNewTab(
+      url: restored.url,
+      spaceId: restored.spaceId,
+      switchToTab: true,
+    );
+  }
+
+  Future<void> closeAllPrivateTabs() async {
+    final privateIds =
+        state.tabs.where((t) => t.isPrivate).map((t) => t.id).toList();
+    _pool.removeAll(privateIds);
+    for (final id in privateIds) {
+      _sessions.remove(id);
+    }
+    // Clear ephemeral WebView cookies/cache where supported
+    try {
+      await CookieManager.instance().deleteAllCookies();
+    } catch (_) {}
+
+    final remaining = state.tabs.where((t) => !t.isPrivate).toList();
+    if (state.isPrivateSpaceActive) {
+      final fresh = _createTabModel(
+        spaceId: MarvDatabase.privateSpaceId,
+        isPrivate: true,
+      );
+      remaining.add(fresh);
+      _pool.touch(fresh.id);
+      state = state.copyWith(
+        tabs: remaining,
+        activeTabId: fresh.id,
+        clearSplitSecondary: true,
+        hotTabIds: _pool.hotTabIds,
+      );
+    } else {
+      state = state.copyWith(
+        tabs: remaining,
+        hotTabIds: _pool.hotTabIds,
+      );
+    }
+  }
+
+  Future<void> togglePinTab(String tabId) async {
+    final tab = state.tabById(tabId);
+    if (tab == null) return;
+    final updated = tab.copyWith(
+      isPinned: !tab.isPinned,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    if (!updated.isPrivate) await _db.upsertTab(updated);
+    state = state.copyWith(
+      tabs: [for (final t in state.tabs) if (t.id == tabId) updated else t],
+    );
+  }
+
+  Future<void> clearArchivedTabs() async {
+    await _db.clearArchivedTabs();
+    state = state.copyWith(
+      tabs: state.tabs.where((t) => !t.isArchived).toList(),
+    );
+  }
+
+  // ---- Split View (iPad / Tablet) ----
+
+  Future<void> toggleSplitView({String? secondaryTabId}) async {
+    if (state.isSplitViewActive && secondaryTabId == null) {
+      _syncPoolPins(state.activeTabId, null);
+      state = state.copyWith(
+        clearSplitSecondary: true,
+        splitFocusedSecondary: false,
+      );
+      return;
+    }
+
+    if (secondaryTabId != null && secondaryTabId != state.activeTabId) {
+      await selectTab(secondaryTabId, inSecondaryPane: true);
+      return;
+    }
+
+    // Pick another tab in the active Space or open a fresh blank split tab
+    final other = state.activeSpaceTabs
+        .where((t) => t.id != state.activeTabId)
+        .toList();
+    if (other.isNotEmpty) {
+      await selectTab(other.first.id, inSecondaryPane: true);
+    } else {
+      await openNewTab(inSplitSecondary: true);
+    }
+  }
+
+  void setSplitFocus({required bool secondary}) {
+    if (state.splitFocusedSecondary == secondary) return;
+    state = state.copyWith(splitFocusedSecondary: secondary);
+  }
+
+  void setSplitRatio(double ratio) {
+    state = state.copyWith(splitRatio: ratio.clamp(0.28, 0.72));
+  }
+
+  void swapSplitPanes() {
+    if (!state.isSplitViewActive) return;
+    final left = state.activeTabId;
+    final right = state.splitSecondaryTabId;
+    state = state.copyWith(
+      activeTabId: right,
+      splitSecondaryTabId: left,
+      splitFocusedSecondary: !state.splitFocusedSecondary,
+    );
+  }
+
+  void toggleSidebar() {
+    state = state.copyWith(sidebarOpen: !state.sidebarOpen);
+  }
+
+  void setOmnibarOpen(bool open) {
+    state = state.copyWith(
+      omnibarOpen: open,
+      bottomPillCollapsed: open ? false : state.bottomPillCollapsed,
+    );
+  }
+
+  void setBottomPillCollapsed(bool collapsed) {
+    if (state.bottomPillCollapsed == collapsed) return;
+    state = state.copyWith(bottomPillCollapsed: collapsed);
+  }
+
+  // ---- Navigation & Omnibar ----
+
+  Future<void> navigateInput(String rawInput, {String? targetTabId}) async {
+    final tabId = targetTabId ?? state.focusedTab?.id;
+    if (tabId == null) return;
+
+    final parsed = OmnibarParser.parse(
+      rawInput: rawInput,
+      engines: state.searchEngines,
+    );
+
+    if (parsed.targetUrl == 'marv://newtab') {
+      await _updateTab(tabId, (t) => t.copyWith(url: '', title: 'New Tab'));
+      return;
+    }
+
+    await loadUrlInTab(tabId, parsed.targetUrl);
+  }
+
+  Future<void> loadUrlInTab(String tabId, String url) async {
+    final tab = state.tabById(tabId);
+    if (tab == null) return;
+
+    final host = UrlUtils.extractHost(url);
+    final savedSettings = state.siteSettings[host];
+    final wasBlank = tab.isBlank;
+
+    await _updateTab(
+      tabId,
+      (t) => t.copyWith(
+        url: url,
+        title: t.title == 'New Tab' ? UrlUtils.displayDomain(url) : t.title,
+        isLoading: true,
+        progress: 0.08,
+        isSecure: UrlUtils.isSecureUrl(url),
+        blockedCount: 0,
+        zoomScale: savedSettings?.zoomScale ?? 1.0,
+        isDesktopMode: savedSettings?.desktopModeDefault ?? t.isDesktopMode,
+        lastActiveAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
+
+    state = state.copyWith(omnibarOpen: false, bottomPillCollapsed: false);
+
+    // If WebView is already mounted, command it directly; if transitioning from
+    // blank StartPage, the newly mounted MarvWebViewHost loads initialUrlRequest.
+    if (!wasBlank) {
+      await _sessions[tabId]?.loadUrl(url);
+    }
+  }
+
+  Future<void> goBack({String? tabId}) async {
+    await sessionFor(tabId ?? state.focusedTab?.id)?.goBack();
+  }
+
+  Future<void> goForward({String? tabId}) async {
+    await sessionFor(tabId ?? state.focusedTab?.id)?.goForward();
+  }
+
+  Future<void> reloadOrStop({String? tabId}) async {
+    final tab = tabId != null ? state.tabById(tabId) : state.focusedTab;
+    if (tab == null) return;
+    final session = sessionFor(tab.id);
+    if (tab.isLoading) {
+      await session?.stopLoading();
+    } else {
+      await session?.reload();
+    }
+  }
+
+  // ---- WebView Event Callbacks ----
+
+  Future<void> onWebViewNavigationStart(String tabId, String url) async {
+    final host = UrlUtils.extractHost(url);
+    final site = state.siteSettings[host];
+    await _updateTab(
+      tabId,
+      (t) => t.copyWith(
+        url: url,
+        isLoading: true,
+        progress: 0.1,
+        isSecure: UrlUtils.isSecureUrl(url),
+        blockedCount: 0,
+        zoomScale: site?.zoomScale ?? 1.0,
+      ),
+    );
+  }
+
+  Future<void> onWebViewProgress(String tabId, int progress) async {
+    await _updateTab(
+      tabId,
+      (t) => t.copyWith(
+        progress: (progress / 100.0).clamp(0.0, 1.0),
+        isLoading: progress < 100,
+      ),
+      persist: false,
+    );
+  }
+
+  Future<void> onWebViewLoadStop({
+    required String tabId,
+    required String url,
+    required String? title,
+    required bool canGoBack,
+    required bool canGoForward,
+  }) async {
+    final tab = state.tabById(tabId);
+    if (tab == null) return;
+
+    final resolvedTitle = (title != null && title.trim().isNotEmpty)
+        ? title.trim()
+        : UrlUtils.displayDomain(url);
+
+    await _updateTab(
+      tabId,
+      (t) => t.copyWith(
+        url: url,
+        title: resolvedTitle,
+        isLoading: false,
+        progress: 1.0,
+        canGoBack: canGoBack,
+        canGoForward: canGoForward,
+        isSecure: UrlUtils.isSecureUrl(url),
+        faviconUrl: t.faviconUrl ?? UrlUtils.fallbackFaviconUrl(url),
+      ),
+    );
+
+    // Apply persisted per-domain zoom if customized
+    final host = UrlUtils.extractHost(url);
+    final zoom = state.zoomForHost(host);
+    if ((zoom - 1.0).abs() > 0.01) {
+      await _sessions[tabId]?.applyTextZoom(zoom);
+    }
+
+    // Record visit in History (never for Private Space)
+    if (!tab.isPrivate) {
+      await _db.recordVisit(
+        url: url,
+        title: resolvedTitle,
+        faviconUrl: state.tabById(tabId)?.faviconUrl,
+      );
+    }
+  }
+
+  Future<void> onWebViewTitleChanged(String tabId, String title) async {
+    if (title.trim().isEmpty) return;
+    await _updateTab(tabId, (t) => t.copyWith(title: title.trim()));
+  }
+
+  Future<void> onBridgeMessage(
+    String tabId,
+    String type,
+    Map<dynamic, dynamic> payload,
+  ) async {
+    switch (type) {
+      case 'themeColor':
+        final hex = payload['hex'] as String?;
+        await _updateTab(
+          tabId,
+          (t) => hex == null
+              ? t.copyWith(clearThemeColor: true)
+              : t.copyWith(themeColorHex: hex),
+          persist: false,
+        );
+      case 'metadata':
+        final fav = payload['faviconUrl'] as String?;
+        final title = payload['title'] as String?;
+        await _updateTab(
+          tabId,
+          (t) => t.copyWith(
+            faviconUrl: (fav != null && fav.isNotEmpty) ? fav : t.faviconUrl,
+            title: (title != null && title.trim().isNotEmpty)
+                ? title.trim()
+                : t.title,
+          ),
+          persist: false,
+        );
+      case 'scroll':
+        if (tabId != state.activeTabId) return;
+        final delta = (payload['delta'] as num? ?? 0).toDouble();
+        final atTop = payload['atTop'] == true;
+        final y = (payload['y'] as num? ?? 0).round();
+        if (atTop || delta < -14) {
+          setBottomPillCollapsed(false);
+        } else if (delta > 22 && y > 80) {
+          setBottomPillCollapsed(true);
+        }
+        await _updateTab(tabId, (t) => t.copyWith(scrollY: y), persist: false);
+      case 'selection':
+        final text = payload['text'] as String? ?? '';
+        state = state.copyWith(activeSelectionText: text);
+    }
+  }
+
+  void incrementBlockedRequest(String tabId) {
+    final tab = state.tabById(tabId);
+    if (tab == null) return;
+    state = state.copyWith(
+      tabs: [
+        for (final t in state.tabs)
+          if (t.id == tabId) t.copyWith(blockedCount: t.blockedCount + 1) else t,
+      ],
+    );
+  }
+
+  // ---- Page Utilities: Find in Page, Desktop Mode, Zoom, Shield ----
+
+  void openFindInPage() {
+    state = state.copyWith(
+      findInPageOpen: true,
+      findQuery: '',
+      findActiveMatch: 0,
+      findTotalMatches: 0,
+      bottomPillCollapsed: false,
+    );
+  }
+
+  Future<void> closeFindInPage() async {
+    await focusedSession?.clearFind();
+    state = state.copyWith(
+      findInPageOpen: false,
+      findQuery: '',
+      findActiveMatch: 0,
+      findTotalMatches: 0,
+    );
+  }
+
+  Future<void> updateFindQuery(String query) async {
+    state = state.copyWith(findQuery: query);
+    await focusedSession?.findAll(query);
+  }
+
+  Future<void> findNext({bool forward = true}) async {
+    await focusedSession?.findNext(forward: forward);
+  }
+
+  void onFindResult(int activeOrdinal, int totalMatches) {
+    state = state.copyWith(
+      findActiveMatch: totalMatches > 0 ? activeOrdinal + 1 : 0,
+      findTotalMatches: totalMatches,
+    );
+  }
+
+  Future<void> toggleDesktopMode({String? tabId}) async {
+    final tab = tabId != null ? state.tabById(tabId) : state.focusedTab;
+    if (tab == null || tab.isBlank) return;
+    final next = !tab.isDesktopMode;
+    await _updateTab(tab.id, (t) => t.copyWith(isDesktopMode: next));
+    await _sessions[tab.id]?.setDesktopMode(next);
+  }
+
+  Future<void> setPageZoom(double scale, {String? tabId}) async {
+    final tab = tabId != null ? state.tabById(tabId) : state.focusedTab;
+    if (tab == null || tab.isBlank) return;
+    final clamped = (scale.clamp(0.5, 2.0) * 10).round() / 10.0;
+    final host = UrlUtils.extractHost(tab.url);
+
+    await _updateTab(tab.id, (t) => t.copyWith(zoomScale: clamped));
+    await _sessions[tab.id]?.applyTextZoom(clamped);
+
+    if (host.isNotEmpty) {
+      final existing = state.siteSettings[host] ??
+          SiteSettings(
+            domain: host,
+            updatedAt: DateTime.now().millisecondsSinceEpoch,
+          );
+      final updated = existing.copyWith(
+        zoomScale: clamped,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      );
+      await _db.upsertSiteSettings(updated);
+      state = state.copyWith(
+        siteSettings: {...state.siteSettings, host: updated},
+      );
+    }
+  }
+
+  Future<void> toggleSiteShield(String host) async {
+    if (host.isEmpty) return;
+    final lower = host.toLowerCase();
+    final existing = state.siteSettings[lower] ??
+        SiteSettings(
+          domain: lower,
+          updatedAt: DateTime.now().millisecondsSinceEpoch,
+        );
+    final updated = existing.copyWith(
+      adblockEnabled: !existing.adblockEnabled,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _db.upsertSiteSettings(updated);
+    final nextMap = {...state.siteSettings, lower: updated};
+    state = state.copyWith(siteSettings: nextMap);
+
+    // Sync iOS content blockers dynamically on active session & reload
+    if (Platform.isIOS) {
+      final blockers = _adblock.buildIosContentBlockers(
+        globalEnabled: state.appSettings.adblockGlobalEnabled,
+        allowedDomains: nextMap.values
+            .where((s) => !s.adblockEnabled)
+            .map((s) => s.domain)
+            .toSet(),
+      );
+      await focusedSession?.webViewController.setSettings(
+        settings: InAppWebViewSettings(contentBlockers: blockers),
+      );
+    }
+    await focusedSession?.reload();
+  }
+
+  // ---- Bookmarks, Favorites, Reading List, History ----
+
+  bool isBookmarked(String url) =>
+      url.isNotEmpty && state.bookmarks.any((b) => !b.isFolder && b.url == url);
+
+  Future<void> toggleBookmarkForFocusedTab({bool asFavorite = false}) async {
+    final tab = state.focusedTab;
+    if (tab == null || tab.isBlank) return;
+    final existing = state.bookmarks
+        .where((b) => !b.isFolder && b.url == tab.url)
+        .toList();
+    if (existing.isNotEmpty && !asFavorite) {
+      await _db.deleteBookmark(existing.first.id);
+    } else {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final item = BookmarkItem(
+        id: existing.isNotEmpty ? existing.first.id : _uuid.v4(),
+        spaceId: state.isPrivateSpaceActive
+            ? MarvDatabase.personalSpaceId
+            : state.activeSpaceId,
+        title: tab.title,
+        url: tab.url,
+        isFavorite: asFavorite || (existing.firstOrNull?.isFavorite ?? false),
+        faviconUrl: tab.faviconUrl,
+        sortOrder: state.bookmarks.length,
+        createdAt: existing.firstOrNull?.createdAt ?? now,
+        updatedAt: now,
+      );
+      await _db.upsertBookmark(item);
+    }
+    state = state.copyWith(bookmarks: await _db.getBookmarks());
+  }
+
+  Future<void> addBookmarkFolder(String title) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final folder = BookmarkItem(
+      id: _uuid.v4(),
+      title: title.trim(),
+      isFolder: true,
+      sortOrder: 0,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await _db.upsertBookmark(folder);
+    state = state.copyWith(bookmarks: await _db.getBookmarks());
+  }
+
+  Future<void> saveBookmark(BookmarkItem item) async {
+    await _db.upsertBookmark(item);
+    state = state.copyWith(bookmarks: await _db.getBookmarks());
+  }
+
+  Future<void> deleteBookmark(String id) async {
+    await _db.deleteBookmark(id);
+    state = state.copyWith(bookmarks: await _db.getBookmarks());
+  }
+
+  Future<ReadingListItem?> saveFocusedTabToReadingList() async {
+    final tab = state.focusedTab;
+    if (tab == null || tab.isBlank) return null;
+    final ctx = await focusedSession?.getPageContext(maxChars: 300);
+    final excerpt = (ctx?.description.isNotEmpty == true)
+        ? ctx!.description
+        : (ctx?.textExcerpt ?? '');
+    final saved = await _db.saveToReadingList(
+      url: tab.url,
+      title: tab.title,
+      excerpt: excerpt.length > 220 ? '${excerpt.substring(0, 220)}…' : excerpt,
+      faviconUrl: tab.faviconUrl,
+    );
+    state = state.copyWith(readingList: await _db.getReadingList());
+    return saved;
+  }
+
+  Future<void> toggleReadingListRead(ReadingListItem item) async {
+    await _db.setReadingListRead(item.id, !item.isRead);
+    state = state.copyWith(readingList: await _db.getReadingList());
+  }
+
+  Future<void> deleteReadingListItem(String id) async {
+    await _db.deleteReadingListItem(id);
+    state = state.copyWith(readingList: await _db.getReadingList());
+  }
+
+  Future<List<HistoryEntry>> searchHistory(String query) =>
+      _db.getHistory(query: query);
+
+  Future<void> deleteHistoryEntry(String id) => _db.deleteHistoryEntry(id);
+
+  Future<void> clearHistory({Duration? within}) async {
+    final since = within == null
+        ? null
+        : DateTime.now().subtract(within).millisecondsSinceEpoch;
+    await _db.clearHistorySince(since);
+  }
+
+  // ---- Search Engines & App Settings ----
+
+  Future<void> setDefaultSearchEngine(String engineId) async {
+    await _db.setDefaultSearchEngine(engineId);
+    state = state.copyWith(searchEngines: await _db.getSearchEngines());
+  }
+
+  Future<void> upsertSearchEngine(SearchEngineConfig engine) async {
+    await _db.upsertSearchEngine(engine);
+    state = state.copyWith(searchEngines: await _db.getSearchEngines());
+  }
+
+  Future<void> deleteSearchEngine(String engineId) async {
+    await _db.deleteSearchEngine(engineId);
+    state = state.copyWith(searchEngines: await _db.getSearchEngines());
+  }
+
+  Future<void> updateAppSettings(AppSettings next) async {
+    await _db.saveAppSettings(next);
+    state = state.copyWith(appSettings: next);
+  }
+
+  /// Reloads all persistent collections after a JSON Backup import.
+  Future<void> reloadAfterBackupImport() async {
+    final spaces = await _db.getSpaces();
+    final bookmarks = await _db.getBookmarks();
+    final readingList = await _db.getReadingList();
+    final searchEngines = await _db.getSearchEngines();
+    final siteList = await _db.getAllSiteSettings();
+    state = state.copyWith(
+      spaces: spaces,
+      bookmarks: bookmarks,
+      readingList: readingList,
+      searchEngines: searchEngines,
+      siteSettings: {for (final s in siteList) s.domain.toLowerCase(): s},
+    );
+  }
+
+  // ---- Internal Helpers ----
+
+  void _syncPoolPins(String? primaryId, String? secondaryId) {
+    final pinned = <String>[
+      ?primaryId,
+      ?secondaryId,
+    ];
+    _pool.setPinnedTabs(pinned);
+  }
+
+  Future<void> _handleEvictions(List<String> evictedIds) async {
+    for (final id in evictedIds) {
+      await _captureThumbnailForTab(id);
+      _sessions.remove(id);
+    }
+  }
+
+  Future<void> _captureThumbnailForTab(String? tabId) async {
+    if (tabId == null) return;
+    final tab = state.tabById(tabId);
+    if (tab == null || tab.isBlank || tab.isPrivate) return;
+    final path = await _sessions[tabId]?.captureThumbnailToFile();
+    if (path != null) {
+      await _updateTab(tabId, (t) => t.copyWith(snapshotPath: path));
+    }
+  }
+
+  Future<void> _updateTab(
+    String tabId,
+    BrowserTab Function(BrowserTab) transform, {
+    bool persist = true,
+  }) async {
+    BrowserTab? updated;
+    final nextTabs = [
+      for (final t in state.tabs)
+        if (t.id == tabId)
+          (updated = transform(t).copyWith(
+            updatedAt: DateTime.now().millisecondsSinceEpoch,
+          ))
+        else
+          t,
+    ];
+    state = state.copyWith(tabs: nextTabs);
+    if (persist && updated != null && !updated.isPrivate) {
+      await _db.upsertTab(updated);
+    }
+  }
+
+  @override
+  void dispose() {
+    _incomingUrlSub?.cancel();
+    super.dispose();
+  }
+}
