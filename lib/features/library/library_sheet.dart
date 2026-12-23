@@ -6,6 +6,7 @@ import '../../app/theme/marv_theme.dart';
 import '../../core/models/browser_models.dart';
 import '../../core/providers.dart';
 import '../../core/utils/url_utils.dart';
+import '../../core/widgets/marv_sheet_drag_header.dart';
 import '../shell/widgets/favicon_badge.dart';
 
 /// Unified Library Sheet: Bookmarks (with folders & Favorites),
@@ -25,6 +26,8 @@ class LibrarySheet extends ConsumerStatefulWidget {
 class _LibrarySheetState extends ConsumerState<LibrarySheet>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
+  final DraggableScrollableController _sheetCtrl =
+      DraggableScrollableController();
 
   @override
   void initState() {
@@ -39,6 +42,7 @@ class _LibrarySheetState extends ConsumerState<LibrarySheet>
   @override
   void dispose() {
     _tabCtrl.dispose();
+    _sheetCtrl.dispose();
     super.dispose();
   }
 
@@ -59,9 +63,12 @@ class _LibrarySheetState extends ConsumerState<LibrarySheet>
     final palette = context.marv;
 
     return DraggableScrollableSheet(
+      controller: _sheetCtrl,
       initialChildSize: 0.82,
-      minChildSize: 0.5,
+      minChildSize: 0.45,
       maxChildSize: 0.95,
+      snap: true,
+      snapSizes: const [0.55, 0.82, 0.95],
       expand: false,
       builder: (context, scrollController) {
         return Container(
@@ -71,27 +78,24 @@ class _LibrarySheetState extends ConsumerState<LibrarySheet>
           ),
           child: Column(
             children: [
-              const SizedBox(height: 10),
-              Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: palette.hairline,
-                  borderRadius: BorderRadius.circular(999),
+              MarvSheetDragHandle(
+                controller: _sheetCtrl,
+                minSize: 0.45,
+                maxSize: 0.95,
+                snapSizes: const [0.55, 0.82, 0.95],
+                onDismiss: () => Navigator.pop(context),
+                child: TabBar(
+                  controller: _tabCtrl,
+                  labelColor: palette.inkPrimary,
+                  unselectedLabelColor: palette.inkMuted,
+                  indicatorColor: palette.accent,
+                  dividerColor: palette.hairline,
+                  tabs: const [
+                    Tab(text: 'Bookmarks'),
+                    Tab(text: 'Reading List'),
+                    Tab(text: 'History'),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 8),
-              TabBar(
-                controller: _tabCtrl,
-                labelColor: palette.inkPrimary,
-                unselectedLabelColor: palette.inkMuted,
-                indicatorColor: palette.accent,
-                dividerColor: palette.hairline,
-                tabs: const [
-                  Tab(text: 'Bookmarks'),
-                  Tab(text: 'Reading List'),
-                  Tab(text: 'History'),
-                ],
               ),
               Expanded(
                 child: TabBarView(

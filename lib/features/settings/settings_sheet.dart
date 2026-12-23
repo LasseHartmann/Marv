@@ -10,14 +10,30 @@ import 'package:uuid/uuid.dart';
 
 import '../../ai/ui/ai_settings_screen.dart';
 import '../../app/theme/marv_theme.dart';
+import '../../core/database/marv_database.dart';
 import '../../core/models/browser_models.dart';
 import '../../core/providers.dart';
+import '../../core/widgets/marv_sheet_drag_header.dart';
 
-class SettingsSheet extends ConsumerWidget {
+class SettingsSheet extends ConsumerStatefulWidget {
   const SettingsSheet({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<SettingsSheet> createState() => _SettingsSheetState();
+}
+
+class _SettingsSheetState extends ConsumerState<SettingsSheet> {
+  final DraggableScrollableController _sheetCtrl =
+      DraggableScrollableController();
+
+  @override
+  void dispose() {
+    _sheetCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(browserControllerProvider);
     final ai = ref.watch(aiControllerProvider);
     final ctrl = ref.read(browserControllerProvider.notifier);
@@ -25,9 +41,12 @@ class SettingsSheet extends ConsumerWidget {
     final palette = context.marv;
 
     return DraggableScrollableSheet(
+      controller: _sheetCtrl,
       initialChildSize: 0.85,
-      minChildSize: 0.5,
+      minChildSize: 0.45,
       maxChildSize: 0.96,
+      snap: true,
+      snapSizes: const [0.55, 0.85, 0.96],
       expand: false,
       builder: (context, scrollController) {
         return Container(
@@ -37,33 +56,31 @@ class SettingsSheet extends ConsumerWidget {
           ),
           child: Column(
             children: [
-              const SizedBox(height: 10),
-              Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: palette.hairline,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 14, 10),
-                child: Row(
-                  children: [
-                    Text(
-                      'Marv Settings',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: palette.inkPrimary,
+              MarvSheetDragHandle(
+                controller: _sheetCtrl,
+                minSize: 0.45,
+                maxSize: 0.96,
+                snapSizes: const [0.55, 0.85, 0.96],
+                onDismiss: () => Navigator.pop(context),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 14, 10),
+                  child: Row(
+                    children: [
+                      Text(
+                        'Marv Settings',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          color: palette.inkPrimary,
+                        ),
                       ),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               Divider(height: 1, color: palette.hairline),
@@ -72,7 +89,7 @@ class SettingsSheet extends ConsumerWidget {
                   controller: scrollController,
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
                   children: [
-                    _SectionTitle('Marv AI'),
+                    _SectionTitle('Marvin'),
                     _SettingsCard(
                       children: [
                         ListTile(
@@ -82,7 +99,7 @@ class SettingsSheet extends ConsumerWidget {
                                 ? palette.accent
                                 : palette.inkMuted,
                           ),
-                          title: const Text('Marv AI (BYOK)'),
+                          title: const Text('Marvin (BYOK)'),
                           subtitle: Text(
                             ai.isAiEnabled && ai.activeProvider != null
                                 ? 'Active · ${ai.activeProvider!.name} (${ai.activeProvider!.chatModel})'
@@ -175,6 +192,44 @@ class SettingsSheet extends ConsumerWidget {
                     _SectionTitle('Privacy & Protection'),
                     _SettingsCard(
                       children: [
+                        SwitchListTile.adaptive(
+                          title: const Text('Private Browsing Mode'),
+                          subtitle: const Text(
+                            'Ephemeral session — cookies & history stay off disk',
+                          ),
+                          value: state.isPrivateSpaceActive,
+                          onChanged: (v) {
+                            ctrl.switchSpace(
+                              v
+                                  ? MarvDatabase.privateSpaceId
+                                  : MarvDatabase.mainGroupId,
+                            );
+                          },
+                        ),
+                        if (state.isPrivateSpaceActive) ...[
+                          Divider(height: 1, color: palette.hairline),
+                          ListTile(
+                            leading: Icon(
+                              Icons.delete_sweep_outlined,
+                              color: palette.dangerRed,
+                            ),
+                            title: Text(
+                              'Erase All Private Tabs & Cookies',
+                              style: TextStyle(color: palette.dangerRed),
+                            ),
+                            onTap: () async {
+                              await ctrl.closeAllPrivateTabs();
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Cleared all Private tabs & cookies'),
+                                  ),
+                                );
+                              }
+                            },
+                          ),
+                        ],
+                        Divider(height: 1, color: palette.hairline),
                         SwitchListTile.adaptive(
                           title: const Text('Marv Shield (Ad & Tracker Blocker)'),
                           subtitle: Text(

@@ -42,7 +42,7 @@ class BrowserAgentRunner {
   }) {
     final activeMemories = memoryNotes.where((m) => m.enabled).toList();
     final buf = StringBuffer()
-      ..writeln('You are Marv, a calm, capable AI browser assistant built into Marv Browser (inspired by Dia).')
+      ..writeln('You are Marvin, a calm, capable AI browser assistant built into Marv Browser (inspired by Dia).')
       ..writeln('You can visually inspect websites, interact with them like a human user (click, type, select, scroll, navigate), quick-read all open tabs, switch tabs, and organize browsing.')
       ..writeln()
       ..writeln('Current Browser Context:')

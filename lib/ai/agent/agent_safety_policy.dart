@@ -41,7 +41,7 @@ class AgentSafetyPolicy {
         title: 'Verification Required',
         details: 'This page is showing a CAPTCHA or anti-bot check.',
         reason:
-            'Marv does not bypass CAPTCHAs. Complete the check directly on the page and tap Resume.',
+            'Marvin does not bypass CAPTCHAs. Complete the check directly on the page and tap Resume.',
       );
     }
 
@@ -54,7 +54,7 @@ class AgentSafetyPolicy {
           return SafetyEvaluation(
             outcome: SafetyOutcome.requireApproval,
             title: 'Confirm click on "${el.label.isEmpty ? '#$id' : el.label}"',
-            details: 'Marv wants to click a high-impact button or link.',
+            details: 'Marvin wants to click a high-impact button or link.',
             reason: 'Detected financial, publishing, or destructive action.',
           );
         }
@@ -68,7 +68,7 @@ class AgentSafetyPolicy {
         return SafetyEvaluation(
           outcome: SafetyOutcome.requireApproval,
           title: 'Sensitive input field (#$id)',
-          details: 'Marv wants to enter text into a password or payment field.',
+          details: 'Marvin wants to enter text into a password or payment field.',
           reason: 'Sensitive credential/payment input detected.',
         );
       }
@@ -78,7 +78,7 @@ class AgentSafetyPolicy {
         return SafetyEvaluation(
           outcome: SafetyOutcome.requireApproval,
           title: 'Confirm form submission',
-          details: 'Marv wants to submit "${el.label}".',
+          details: 'Marvin wants to submit "${el.label}".',
           reason: 'Submitting a high-impact form.',
         );
       }
@@ -88,7 +88,7 @@ class AgentSafetyPolicy {
       return SafetyEvaluation(
         outcome: SafetyOutcome.requireApproval,
         title: 'Close browser tab',
-        details: 'Marv wants to close tab ${call.arguments['tabId'] ?? ''}.',
+        details: 'Marvin wants to close tab ${call.arguments['tabId'] ?? ''}.',
         reason: 'Confirm before closing one of your tabs.',
       );
     }

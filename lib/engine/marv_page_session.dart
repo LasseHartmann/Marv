@@ -84,6 +84,17 @@ class MarvPageSession {
     await webViewController.scrollTo(x: x, y: y, animated: false);
   }
 
+  Future<({int x, int y})?> getScrollOffset() async {
+    try {
+      final x = await webViewController.getScrollX();
+      final y = await webViewController.getScrollY();
+      if (x != null && y != null) {
+        return (x: x, y: y);
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<void> findAll(String query) async {
     if (query.isEmpty) {
       await findController.clearMatches();

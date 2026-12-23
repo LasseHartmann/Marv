@@ -465,7 +465,7 @@ class AiController extends StateNotifier<AiState> {
       final conv = AiConversation(
         id: convId,
         spaceId: browserState.activeSpaceId,
-        title: title.trim().isEmpty ? 'Marv Chat' : title.trim(),
+        title: title.trim().isEmpty ? 'Marvin Chat' : title.trim(),
         createdAt: now,
         updatedAt: now,
       );

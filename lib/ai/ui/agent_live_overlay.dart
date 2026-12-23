@@ -87,7 +87,7 @@ class AgentLiveOverlay extends ConsumerWidget {
                           constraints: const BoxConstraints(maxWidth: 210),
                           child: Text(
                             ai.activeStatus.isEmpty
-                                ? 'Marv is working…'
+                                ? 'Marvin is working…'
                                 : ai.activeStatus,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,

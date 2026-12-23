@@ -42,6 +42,11 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
     ref.read(browserControllerProvider.notifier).onAppLifecycleChanged(state);
   }
 
+  @override
+  void didHaveMemoryPressure() {
+    ref.read(browserControllerProvider.notifier).onMemoryPressure();
+  }
+
   void _openTabSwitcher(bool isTablet) {
     Navigator.of(context).push(
       PageRouteBuilder<void>(
@@ -182,6 +187,10 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
+        if (state.tabOverviewOpen) {
+          ctrl.setTabOverviewOpen(false);
+          return;
+        }
         final aiState = ref.read(aiControllerProvider);
         if (aiState.panelOpen) {
           ref.read(aiControllerProvider.notifier).closePanel();
@@ -218,7 +227,6 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
             )
           else
             PhoneShell(
-              onOpenTabSwitcher: () => _openTabSwitcher(false),
               onOpenSiteInfo: _openSiteInfo,
               onOpenQuickMenu: _openPhoneQuickMenu,
               onOpenBookmarks: () => _openLibrary(0),
@@ -313,13 +321,13 @@ class _PhoneQuickMenuSheet extends ConsumerWidget {
                 ),
                 _CircleMenuButton(
                   icon: Icons.shield_outlined,
-                  label: state.isPrivateSpaceActive ? 'Personal' : 'Private',
+                  label: state.isPrivateSpaceActive ? 'Main' : 'Private',
                   highlight: state.isPrivateSpaceActive,
                   onTap: () {
                     Navigator.pop(context);
                     ctrl.switchSpace(
                       state.isPrivateSpaceActive
-                          ? MarvDatabase.personalSpaceId
+                          ? MarvDatabase.mainGroupId
                           : MarvDatabase.privateSpaceId,
                     );
                   },

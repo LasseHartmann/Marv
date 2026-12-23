@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -204,20 +203,16 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
     final accent = state.isPrivateSpaceActive
         ? palette.privateAccent
         : state.activeSpace.accentColor;
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
     return Positioned.fill(
       child: Material(
-        color: Colors.transparent,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            color: palette.canvas.withValues(alpha: 0.90),
-            child: SafeArea(
+        color: palette.canvas.withValues(alpha: 0.98),
+        child: Builder(
+          builder: (context) {
+            final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+            return SafeArea(
               bottom: keyboardInset == 0,
-              child: AnimatedPadding(
-                duration: const Duration(milliseconds: 120),
-                curve: Curves.easeOut,
+              child: Padding(
                 padding: EdgeInsets.only(bottom: keyboardInset),
                 child: Column(
                   children: [
@@ -293,7 +288,7 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
                       ),
                     ),
 
-                  // Unified "Ask Marv" omnibar shortcut (only shown when AI key is configured)
+                  // Unified "Ask Marvin" omnibar shortcut (only shown when AI key is configured)
                   if (aiAvailable && _ctrl.text.trim().isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
@@ -324,7 +319,7 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
-                                    'Ask Marv: "${_ctrl.text.trim()}"',
+                                    'Ask Marvin: "${_ctrl.text.trim()}"',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -535,8 +530,8 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
                 ],
               ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );

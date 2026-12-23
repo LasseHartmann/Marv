@@ -12,9 +12,10 @@ class MarvDatabase {
 
   final Database _db;
   static const _uuid = Uuid();
-  static const int _schemaVersion = 3;
+  static const int _schemaVersion = 4;
 
-  static const String personalSpaceId = 'space-personal';
+  static const String mainGroupId = 'space-personal';
+  static const String personalSpaceId = mainGroupId;
   static const String workSpaceId = 'space-work';
   static const String privateSpaceId = 'space-private';
 
@@ -45,6 +46,9 @@ class MarvDatabase {
         }
         if (oldVersion < 3) {
           await _migrateLegacyModelDefaultsToDec2026(db);
+        }
+        if (oldVersion < 4) {
+          await _migrateSpacesToTabGroups(db);
         }
       },
       onOpen: (db) async {
@@ -430,6 +434,30 @@ class MarvDatabase {
     }
   }
 
+  static Future<void> _migrateSpacesToTabGroups(Database db) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    // Rename default "Personal" space -> "Main" tab group
+    await db.update(
+      'spaces',
+      {'name': 'Main', 'updated_at': now},
+      where: 'id = ? AND name = ?',
+      whereArgs: [mainGroupId, 'Personal'],
+    );
+    // Fold seeded empty "Work" space into Main so users start cleanly with just "Main" + "+"
+    await db.update(
+      'tabs',
+      {'space_id': mainGroupId, 'updated_at': now},
+      where: 'space_id = ?',
+      whereArgs: [workSpaceId],
+    );
+    await db.update(
+      'spaces',
+      {'deleted_at': now, 'updated_at': now},
+      where: 'id = ?',
+      whereArgs: [workSpaceId],
+    );
+  }
+
   static Future<void> _seedDefaultsIfEmpty(Database db) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     final existingSpaces = Sqflite.firstIntValue(
@@ -438,20 +466,11 @@ class MarvDatabase {
     if ((existingSpaces ?? 0) == 0) {
       final batch = db.batch();
       batch.insert('spaces', BrowserSpace(
-        id: personalSpaceId,
-        name: 'Personal',
+        id: mainGroupId,
+        name: 'Main',
         iconName: 'compass',
         accentColorValue: 0xFF3E63DD,
         sortOrder: 0,
-        createdAt: now,
-        updatedAt: now,
-      ).toMap());
-      batch.insert('spaces', BrowserSpace(
-        id: workSpaceId,
-        name: 'Work',
-        iconName: 'briefcase',
-        accentColorValue: 0xFF0E8A78,
-        sortOrder: 1,
         createdAt: now,
         updatedAt: now,
       ).toMap());
@@ -466,7 +485,7 @@ class MarvDatabase {
         updatedAt: now,
       ).toMap());
 
-      // Helpful initial Pinned Favorites for Personal Space
+      // Helpful initial Pinned Favorites for Main Tab Group
       final starterFavs = [
         ('Wikipedia', 'https://en.wikipedia.org'),
         ('GitHub', 'https://github.com'),

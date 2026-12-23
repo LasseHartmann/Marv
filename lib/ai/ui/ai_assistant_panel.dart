@@ -6,24 +6,25 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/theme/marv_theme.dart';
 import '../../core/providers.dart';
 import '../../core/utils/url_utils.dart';
+import '../../core/widgets/marv_sheet_drag_header.dart';
 import '../models/ai_models.dart';
 
-/// Dia-inspired Marv AI Assistant UI used in BOTH:
+/// Dia-inspired Marvin Assistant UI used in BOTH:
 /// - iPad / Tablet right-hand Side Panel (`⌘E`)
-/// - Phone 3-detent frosted Draggable Bottom Sheet
+/// - Phone 3-detent Draggable Bottom Sheet with working 1:1 drag bar
 class AiAssistantPanel extends ConsumerStatefulWidget {
   const AiAssistantPanel({
     super.key,
     required this.onOpenAiSettings,
     this.isPhoneSheet = false,
     this.scrollController,
-    this.dragHandle,
+    this.sheetController,
   });
 
   final VoidCallback onOpenAiSettings;
   final bool isPhoneSheet;
   final ScrollController? scrollController;
-  final Widget? dragHandle;
+  final DraggableScrollableController? sheetController;
 
   @override
   ConsumerState<AiAssistantPanel> createState() => _AiAssistantPanelState();
@@ -106,6 +107,106 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
     final openWebTabs =
         browser.activeSpaceTabs.where((t) => !t.isBlank).toList();
 
+    final headerRow = Padding(
+      padding: EdgeInsets.fromLTRB(
+        14,
+        widget.isPhoneSheet ? 2 : 10,
+        8,
+        8,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              color: palette.accent.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(
+              Icons.auto_awesome_rounded,
+              size: 16,
+              color: palette.accent,
+            ),
+          ),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Marvin',
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    color: palette.inkPrimary,
+                  ),
+                ),
+                if (activeProvider != null)
+                  Text(
+                    '${activeProvider.name} · ${activeProvider.chatModel}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: palette.inkMuted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Chat History',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              _showHistory
+                  ? Icons.chat_bubble_outline_rounded
+                  : Icons.history_rounded,
+              size: 19,
+              color: palette.inkSecondary,
+            ),
+            onPressed: () {
+              aiCtrl.refreshConversationsForCurrentSpace();
+              setState(() => _showHistory = !_showHistory);
+            },
+          ),
+          IconButton(
+            tooltip: 'New Chat',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              Icons.edit_square,
+              size: 18,
+              color: palette.inkSecondary,
+            ),
+            onPressed: () {
+              setState(() => _showHistory = false);
+              aiCtrl.startNewChat();
+            },
+          ),
+          IconButton(
+            tooltip: 'Marvin Settings & Keys',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              Icons.tune_rounded,
+              size: 18,
+              color: palette.inkSecondary,
+            ),
+            onPressed: widget.onOpenAiSettings,
+          ),
+          IconButton(
+            tooltip: 'Close',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              Icons.close_rounded,
+              size: 19,
+              color: palette.inkSecondary,
+            ),
+            onPressed: aiCtrl.closePanel,
+          ),
+        ],
+      ),
+    );
+
     return Container(
       decoration: BoxDecoration(
         color: palette.surface,
@@ -118,103 +219,17 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
       ),
       child: Column(
         children: [
-          if (widget.dragHandle != null) widget.dragHandle!,
-
-          // Compact Dia Header
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 8, 8),
-            child: Row(
-              children: [
-                Container(
-                  width: 28,
-                  height: 28,
-                  decoration: BoxDecoration(
-                    color: palette.accent.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Icon(
-                    Icons.auto_awesome_rounded,
-                    size: 16,
-                    color: palette.accent,
-                  ),
-                ),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Marv AI',
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w600,
-                          color: palette.inkPrimary,
-                        ),
-                      ),
-                      if (activeProvider != null)
-                        Text(
-                          '${activeProvider.name} · ${activeProvider.chatModel}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11,
-                            color: palette.inkMuted,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Chat History',
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    _showHistory
-                        ? Icons.chat_bubble_outline_rounded
-                        : Icons.history_rounded,
-                    size: 19,
-                    color: palette.inkSecondary,
-                  ),
-                  onPressed: () {
-                    aiCtrl.refreshConversationsForCurrentSpace();
-                    setState(() => _showHistory = !_showHistory);
-                  },
-                ),
-                IconButton(
-                  tooltip: 'New Chat',
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    Icons.edit_square,
-                    size: 18,
-                    color: palette.inkSecondary,
-                  ),
-                  onPressed: () {
-                    setState(() => _showHistory = false);
-                    aiCtrl.startNewChat();
-                  },
-                ),
-                IconButton(
-                  tooltip: 'AI Settings & Keys',
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    Icons.tune_rounded,
-                    size: 18,
-                    color: palette.inkSecondary,
-                  ),
-                  onPressed: widget.onOpenAiSettings,
-                ),
-                IconButton(
-                  tooltip: 'Close',
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    Icons.close_rounded,
-                    size: 19,
-                    color: palette.inkSecondary,
-                  ),
-                  onPressed: aiCtrl.closePanel,
-                ),
-              ],
-            ),
-          ),
+          if (widget.isPhoneSheet && widget.sheetController != null)
+            MarvSheetDragHandle(
+              controller: widget.sheetController!,
+              minSize: 0.24,
+              maxSize: 0.94,
+              snapSizes: const [0.34, 0.62, 0.94],
+              onDismiss: aiCtrl.closePanel,
+              child: headerRow,
+            )
+          else
+            headerRow,
           Divider(height: 1, color: palette.hairline),
 
           // Body: History OR Chat / Empty Starter
@@ -350,7 +365,7 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
               ),
             ),
 
-          // Bottom Composer (rises cleanly above soft keyboard on phones)
+          // Bottom Composer (1:1 instant Padding so Gboard animates at 120fps)
           Builder(
             builder: (context) {
               final keyboardInset = widget.isPhoneSheet
@@ -359,9 +374,7 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
               return SafeArea(
                 top: false,
                 bottom: keyboardInset == 0,
-                child: AnimatedPadding(
-                  duration: const Duration(milliseconds: 120),
-                  curve: Curves.easeOut,
+                child: Padding(
                   padding: EdgeInsets.fromLTRB(12, 6, 12, keyboardInset + 10),
                   child: Container(
                     padding: const EdgeInsets.fromLTRB(8, 4, 6, 4),
@@ -415,7 +428,7 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
                             decoration: InputDecoration(
                               hintText: _selectedSkill != null
                                   ? 'Add details for /${_selectedSkill!.slug}…'
-                                  : 'Ask Marv, @tabs, or /skills…',
+                                  : 'Ask Marvin, @tabs, or /skills…',
                               hintStyle: TextStyle(
                                 fontSize: 14,
                                 color: palette.inkMuted,
@@ -520,7 +533,7 @@ class _EmptyStarterView extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 20),
       children: [
         Text(
-          'What can Marv help with?',
+          'What can Marvin help with?',
           style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.w600,
@@ -529,7 +542,7 @@ class _EmptyStarterView extends StatelessWidget {
         ),
         const SizedBox(height: 6),
         Text(
-          'Marv can look at and interact with this website, quick-read all $openTabCount open ${openTabCount == 1 ? 'tab' : 'tabs'}, or switch tabs for you.',
+          'Marvin can look at and interact with this website, quick-read all $openTabCount open ${openTabCount == 1 ? 'tab' : 'tabs'}, or switch tabs for you.',
           style: TextStyle(fontSize: 13, color: palette.inkMuted),
         ),
         const SizedBox(height: 16),

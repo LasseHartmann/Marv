@@ -23,7 +23,7 @@ void main() {
     test('Gemini adapter builds multimodal tool response and parses SSE chunks', () {
       final adapter = GeminiProviderAdapter();
       final body = adapter.buildRequestBody(
-        systemPrompt: 'You are Marv.',
+        systemPrompt: 'You are Marvin.',
         messages: [
           const AiWireMessage(role: 'user', text: 'Look at this site'),
           const AiWireMessage(

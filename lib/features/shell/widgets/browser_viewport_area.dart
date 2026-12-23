@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/marv_theme.dart';
@@ -9,9 +10,15 @@ import '../../../engine/marv_webview_host.dart';
 import '../../omnibar/start_page.dart';
 
 /// Persistent Single-Stack WebView & In-App Split View container.
-/// Keeping every hot WebView as a keyed direct child of the same Stack
-/// ensures toggling Split View, dragging the split divider, or switching tabs
-/// NEVER destroys or reloads a native platform WebView.
+///
+/// Key guarantees for zero-reload tab switching:
+/// 1. Hot WebViews are mounted in `TabPoolManager`'s **stable insertion order**
+///    (`state.hotTabIds`) so switching tabs NEVER reorders PlatformView children.
+/// 2. Every hot WebView receives its tab's native [InAppWebViewKeepAlive] token
+///    so even layout/shell transitions reattach the exact native Chromium/WebKit
+///    instance without calling `loadUrl`.
+/// 3. Watches narrow layout/slot selectors only — scroll ticks, progress bar
+///    updates, and omnibar typing never rebuild mounted WebViews.
 class BrowserViewportArea extends ConsumerWidget {
   const BrowserViewportArea({
     super.key,
@@ -30,70 +37,93 @@ class BrowserViewportArea extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(browserControllerProvider);
-    final ctrl = ref.read(browserControllerProvider.notifier);
     final palette = context.marv;
+    final ctrl = ref.read(browserControllerProvider.notifier);
 
-    final primaryTab = state.activeTab;
-    final secondaryTab = allowSplitView && state.isSplitViewActive
-        ? state.splitSecondaryTab
+    final activeTabId = ref.watch(
+      browserControllerProvider.select((s) => s.activeTabId),
+    );
+    final activeIsBlank = ref.watch(
+      browserControllerProvider.select((s) => s.activeTab?.isBlank ?? true),
+    );
+    final splitSecondaryTabId = allowSplitView
+        ? ref.watch(
+            browserControllerProvider.select(
+              (s) => s.isSplitViewActive ? s.splitSecondaryTabId : null,
+            ),
+          )
         : null;
-    final isSplit = secondaryTab != null && primaryTab != null;
+    final secondaryIsBlank = allowSplitView && splitSecondaryTabId != null
+        ? ref.watch(
+            browserControllerProvider.select(
+              (s) => s.splitSecondaryTab?.isBlank ?? true,
+            ),
+          )
+        : true;
+    final splitRatio = allowSplitView
+        ? ref.watch(browserControllerProvider.select((s) => s.splitRatio))
+        : 0.5;
+    final splitFocusedSecondary = allowSplitView
+        ? ref.watch(
+            browserControllerProvider.select((s) => s.splitFocusedSecondary),
+          )
+        : false;
+    final hotTabIds = ref.watch(
+      browserControllerProvider.select((s) => s.hotTabIds),
+    );
+    final isSplit = splitSecondaryTabId != null && activeTabId != null;
+
+    // Read tab models once for membership check (keeps stable hotTabIds order).
+    final snapshot = ref.read(browserControllerProvider);
+    final mountedWebIds = <String>[];
+    for (final id in hotTabIds) {
+      final tab = snapshot.tabById(id);
+      if (tab != null && !tab.isBlank) {
+        mountedWebIds.add(id);
+      }
+    }
+    if (activeTabId != null &&
+        !activeIsBlank &&
+        !mountedWebIds.contains(activeTabId)) {
+      mountedWebIds.add(activeTabId);
+    }
+    if (splitSecondaryTabId != null &&
+        !secondaryIsBlank &&
+        !mountedWebIds.contains(splitSecondaryTabId)) {
+      mountedWebIds.add(splitSecondaryTabId);
+    }
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final totalWidth = constraints.maxWidth;
         const dividerWidth = 10.0;
         final leftWidth =
-            isSplit ? (totalWidth - dividerWidth) * state.splitRatio : totalWidth;
+            isSplit ? (totalWidth - dividerWidth) * splitRatio : totalWidth;
         final rightLeft = leftWidth + dividerWidth;
         final rightWidth = isSplit ? (totalWidth - rightLeft) : 0.0;
-
-        // Gather all non-blank hot tabs to keep alive in the Stack
-        final hotWebTabs = <BrowserTab>[];
-        for (final id in state.hotTabIds) {
-          final tab = state.tabById(id);
-          if (tab != null && !tab.isBlank) {
-            hotWebTabs.add(tab);
-          }
-        }
-        // Ensure currently visible tabs are always included even on first frame
-        if (primaryTab != null &&
-            !primaryTab.isBlank &&
-            !hotWebTabs.any((t) => t.id == primaryTab.id)) {
-          hotWebTabs.add(primaryTab);
-        }
-        if (secondaryTab != null &&
-            !secondaryTab.isBlank &&
-            !hotWebTabs.any((t) => t.id == secondaryTab.id)) {
-          hotWebTabs.add(secondaryTab);
-        }
 
         return Stack(
           children: [
             // Base canvas
             Positioned.fill(child: ColoredBox(color: palette.canvas)),
 
-            // Persistent keyed hot WebView layer
-            for (final tab in hotWebTabs)
+            // Persistent keyed hot WebView layer (stable mount order)
+            for (final tabId in mountedWebIds)
               _buildPositionedWebView(
-                tab: tab,
-                primaryId: primaryTab?.id,
-                secondaryId: secondaryTab?.id,
+                tabId: tabId,
+                keepAlive: ctrl.keepAliveFor(tabId),
+                primaryId: activeTabId,
+                secondaryId: splitSecondaryTabId,
                 isSplit: isSplit,
                 leftWidth: leftWidth,
                 rightLeft: rightLeft,
                 rightWidth: rightWidth,
-                isSecondaryFocused: state.splitFocusedSecondary,
-                accent: state.isPrivateSpaceActive
-                    ? palette.privateAccent
-                    : state.activeSpace.accentColor,
                 onFocusPrimary: () => ctrl.setSplitFocus(secondary: false),
                 onFocusSecondary: () => ctrl.setSplitFocus(secondary: true),
               ),
 
             // Blank StartPage overlay for primary pane when primary tab is blank
-            if (primaryTab != null && primaryTab.isBlank)
+            if (activeTabId != null && activeIsBlank)
               Positioned(
                 left: 0,
                 top: 0,
@@ -105,8 +135,8 @@ class BrowserViewportArea extends ConsumerWidget {
                       ? (_) => ctrl.setSplitFocus(secondary: false)
                       : null,
                   child: StartPage(
-                    key: ValueKey('start_${primaryTab.id}'),
-                    tabId: primaryTab.id,
+                    key: ValueKey('start_$activeTabId'),
+                    tabId: activeTabId,
                     onOpenBookmarks: onOpenBookmarks,
                     onOpenReadingList: onOpenReadingList,
                     onOpenHistory: onOpenHistory,
@@ -116,7 +146,7 @@ class BrowserViewportArea extends ConsumerWidget {
               ),
 
             // Blank StartPage overlay for secondary pane in Split View
-            if (isSplit && secondaryTab.isBlank)
+            if (isSplit && secondaryIsBlank)
               Positioned(
                 left: rightLeft,
                 top: 0,
@@ -126,8 +156,8 @@ class BrowserViewportArea extends ConsumerWidget {
                   behavior: HitTestBehavior.translucent,
                   onTapDown: (_) => ctrl.setSplitFocus(secondary: true),
                   child: StartPage(
-                    key: ValueKey('start_${secondaryTab.id}'),
-                    tabId: secondaryTab.id,
+                    key: ValueKey('start_$splitSecondaryTabId'),
+                    tabId: splitSecondaryTabId,
                     onOpenBookmarks: onOpenBookmarks,
                     onOpenReadingList: onOpenReadingList,
                     onOpenHistory: onOpenHistory,
@@ -142,9 +172,9 @@ class BrowserViewportArea extends ConsumerWidget {
                 left: 0,
                 top: 0,
                 width: leftWidth,
-                child: _SplitPaneMiniBar(
-                  tab: primaryTab,
-                  isFocused: !state.splitFocusedSecondary,
+                child: _SplitPaneMiniBarHost(
+                  tabId: activeTabId,
+                  isFocused: !splitFocusedSecondary,
                   onFocus: () => ctrl.setSplitFocus(secondary: false),
                   onSwap: ctrl.swapSplitPanes,
                   onCloseSplit: () => ctrl.toggleSplitView(),
@@ -155,9 +185,9 @@ class BrowserViewportArea extends ConsumerWidget {
                 left: rightLeft,
                 top: 0,
                 width: rightWidth,
-                child: _SplitPaneMiniBar(
-                  tab: secondaryTab,
-                  isFocused: state.splitFocusedSecondary,
+                child: _SplitPaneMiniBarHost(
+                  tabId: splitSecondaryTabId,
+                  isFocused: splitFocusedSecondary,
                   onFocus: () => ctrl.setSplitFocus(secondary: true),
                   onSwap: ctrl.swapSplitPanes,
                   onCloseSplit: () => ctrl.toggleSplitView(),
@@ -177,8 +207,7 @@ class BrowserViewportArea extends ConsumerWidget {
                     behavior: HitTestBehavior.opaque,
                     onDoubleTap: () => ctrl.setSplitRatio(0.5),
                     onHorizontalDragUpdate: (details) {
-                      final next = state.splitRatio +
-                          (details.delta.dx / totalWidth);
+                      final next = splitRatio + (details.delta.dx / totalWidth);
                       ctrl.setSplitRatio(next);
                     },
                     child: Container(
@@ -198,25 +227,14 @@ class BrowserViewportArea extends ConsumerWidget {
               ),
             ],
 
-            // Subtle loading hairline bar across the top edge of active pane
-            if (primaryTab != null &&
-                primaryTab.isLoading &&
-                !primaryTab.isBlank)
-              Positioned(
-                left: 0,
-                top: 0,
-                width: leftWidth,
-                child: LinearProgressIndicator(
-                  value: primaryTab.progress > 0.05 ? primaryTab.progress : null,
-                  minHeight: 2.5,
-                  backgroundColor: Colors.transparent,
-                  valueColor: AlwaysStoppedAnimation<Color>(
-                    state.isPrivateSpaceActive
-                        ? palette.privateAccent
-                        : state.activeSpace.accentColor,
-                  ),
-                ),
-              ),
+            // Subtle loading hairline bar isolated in its own leaf Consumer so
+            // progress ticks never rebuild the WebView Stack!
+            Positioned(
+              left: 0,
+              top: 0,
+              width: leftWidth,
+              child: const _PrimaryLoadingHairline(),
+            ),
           ],
         );
       },
@@ -224,27 +242,27 @@ class BrowserViewportArea extends ConsumerWidget {
   }
 
   Widget _buildPositionedWebView({
-    required BrowserTab tab,
+    required String tabId,
+    required InAppWebViewKeepAlive? keepAlive,
     required String? primaryId,
     required String? secondaryId,
     required bool isSplit,
     required double leftWidth,
     required double rightLeft,
     required double rightWidth,
-    required bool isSecondaryFocused,
-    required Color accent,
     required VoidCallback onFocusPrimary,
     required VoidCallback onFocusSecondary,
   }) {
-    final isPrimary = tab.id == primaryId;
-    final isSecondary = isSplit && tab.id == secondaryId;
+    final isPrimary = tabId == primaryId;
+    final isSecondary = isSplit && tabId == secondaryId;
     final isVisible = isPrimary || isSecondary;
 
     final left = isSecondary ? rightLeft : 0.0;
     final width = isSecondary ? rightWidth : leftWidth;
+    final hostIdentity = keepAlive == null ? 0 : identityHashCode(keepAlive);
 
     return Positioned(
-      key: ValueKey('wv_pos_${tab.id}'),
+      key: ValueKey('wv_pos_${tabId}_$hostIdentity'),
       left: left,
       top: isSplit && isVisible ? 28 : 0,
       bottom: 0,
@@ -259,12 +277,79 @@ class BrowserViewportArea extends ConsumerWidget {
                 ? (_) => isSecondary ? onFocusSecondary() : onFocusPrimary()
                 : null,
             child: MarvWebViewHost(
-              key: ValueKey('wv_${tab.id}'),
-              tab: tab,
+              key: ValueKey('wv_${tabId}_$hostIdentity'),
+              tabId: tabId,
+              keepAlive: keepAlive,
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _PrimaryLoadingHairline extends ConsumerWidget {
+  const _PrimaryLoadingHairline();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final info = ref.watch(
+      browserControllerProvider.select((s) {
+        final tab = s.activeTab;
+        return (
+          show: tab != null && tab.isLoading && !tab.isBlank,
+          progress: tab?.progress ?? 0.0,
+          isPrivate: s.isPrivateSpaceActive,
+          accentValue: s.activeSpace.accentColorValue,
+        );
+      }),
+    );
+
+    if (!info.show) return const SizedBox.shrink();
+    final palette = context.marv;
+    return IgnorePointer(
+      child: LinearProgressIndicator(
+        value: info.progress > 0.05 ? info.progress : null,
+        minHeight: 2.5,
+        backgroundColor: Colors.transparent,
+        valueColor: AlwaysStoppedAnimation<Color>(
+          info.isPrivate ? palette.privateAccent : Color(info.accentValue),
+        ),
+      ),
+    );
+  }
+}
+
+class _SplitPaneMiniBarHost extends ConsumerWidget {
+  const _SplitPaneMiniBarHost({
+    required this.tabId,
+    required this.isFocused,
+    required this.onFocus,
+    required this.onSwap,
+    required this.onCloseSplit,
+    required this.showControls,
+  });
+
+  final String tabId;
+  final bool isFocused;
+  final VoidCallback onFocus;
+  final VoidCallback onSwap;
+  final VoidCallback onCloseSplit;
+  final bool showControls;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tab = ref.watch(
+      browserControllerProvider.select((s) => s.tabById(tabId)),
+    );
+    if (tab == null) return const SizedBox.shrink();
+    return _SplitPaneMiniBar(
+      tab: tab,
+      isFocused: isFocused,
+      onFocus: onFocus,
+      onSwap: onSwap,
+      onCloseSplit: onCloseSplit,
+      showControls: showControls,
     );
   }
 }
@@ -310,7 +395,9 @@ class _SplitPaneMiniBar extends StatelessWidget {
               height: 6,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: isFocused ? palette.accent : palette.inkMuted.withValues(alpha: 0.4),
+                color: isFocused
+                    ? palette.accent
+                    : palette.inkMuted.withValues(alpha: 0.4),
               ),
             ),
             const SizedBox(width: 7),

@@ -5,21 +5,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../core/models/browser_models.dart';
 import '../core/providers.dart';
 import '../core/utils/url_utils.dart';
 import 'marv_page_session.dart';
 
 /// Mounts a single live native WebView (Android Chromium WebView / iOS WKWebView)
-/// wired to Marv's PageSession, MarvPageBridge, AdblockEngine, Pull-to-Refresh,
-/// Downloads, Find-in-Page, and External App Link Handoff.
+/// backed by [InAppWebViewKeepAlive] and wired to Marv's PageSession,
+/// MarvPageBridge, AdblockEngine, Pull-to-Refresh, Downloads, Find-in-Page,
+/// External App Link Handoff, One-Shot Hibernation Scroll Restore, and
+/// Renderer Crash Recovery.
 class MarvWebViewHost extends ConsumerStatefulWidget {
   const MarvWebViewHost({
     super.key,
-    required this.tab,
+    required this.tabId,
+    this.keepAlive,
   });
 
-  final BrowserTab tab;
+  final String tabId;
+  final InAppWebViewKeepAlive? keepAlive;
 
   @override
   ConsumerState<MarvWebViewHost> createState() => _MarvWebViewHostState();
@@ -28,10 +31,43 @@ class MarvWebViewHost extends ConsumerStatefulWidget {
 class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
   late final FindInteractionController _findController;
   PullToRefreshController? _pullToRefresh;
+  MarvPageSession? _activeSession;
+
+  late final String _initialUrl;
+  late final bool _isPrivate;
+  late final bool _initialDesktopMode;
+  late final int _savedScrollX;
+  late final int _savedScrollY;
+
+  bool _wakingFromHibernation = false;
+  bool _pendingScrollRestore = false;
+  bool _showWakeSnapshot = false;
+  bool _wakeSnapshotMounted = false;
+  String? _wakeSnapshotPath;
 
   @override
   void initState() {
     super.initState();
+    final ctrl = ref.read(browserControllerProvider.notifier);
+    final tab = ref.read(browserControllerProvider).tabById(widget.tabId);
+
+    _initialUrl = tab?.url ?? '';
+    _isPrivate = tab?.isPrivate ?? false;
+    _initialDesktopMode = tab?.isDesktopMode ?? false;
+    _savedScrollX = tab?.scrollX ?? 0;
+    _savedScrollY = tab?.scrollY ?? 0;
+    _wakeSnapshotPath = tab?.snapshotPath;
+
+    _wakingFromHibernation = ctrl.isWakingFromHibernation(widget.tabId);
+    _pendingScrollRestore =
+        _wakingFromHibernation && (_savedScrollY > 0 || _savedScrollX > 0);
+    _showWakeSnapshot = _wakingFromHibernation &&
+        !_isPrivate &&
+        _wakeSnapshotPath != null &&
+        _wakeSnapshotPath!.isNotEmpty &&
+        File(_wakeSnapshotPath!).existsSync();
+    _wakeSnapshotMounted = _showWakeSnapshot;
+
     _findController = FindInteractionController(
       onFindResultReceived: (controller, activeOrdinal, total, isDone) {
         if (mounted) {
@@ -48,10 +84,16 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
         onRefresh: () async {
           await ref
               .read(browserControllerProvider.notifier)
-              .sessionFor(widget.tab.id)
+              .sessionFor(widget.tabId)
               ?.reload();
         },
       );
+    }
+  }
+
+  void _clearWakeSnapshot() {
+    if (_showWakeSnapshot && mounted) {
+      setState(() => _showWakeSnapshot = false);
     }
   }
 
@@ -59,7 +101,8 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
   void dispose() {
     ref
         .read(browserControllerProvider.notifier)
-        .unregisterSession(widget.tab.id);
+        .unregisterSession(widget.tabId, expected: _activeSession);
+    _activeSession = null;
     super.dispose();
   }
 
@@ -67,13 +110,20 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
   Widget build(BuildContext context) {
     final adblock = ref.watch(adblockEngineProvider);
     final bridgeScript = ref.watch(bridgeScriptProvider);
-    final browserState = ref.watch(browserControllerProvider);
+    final adblockGlobalEnabled = ref.watch(
+      browserControllerProvider.select((s) => s.appSettings.adblockGlobalEnabled),
+    );
+    final allowedDomains = Platform.isIOS
+        ? ref.watch(
+            browserControllerProvider.select((s) => s.allowedAdblockDomains),
+          )
+        : const <String>{};
     final controller = ref.read(browserControllerProvider.notifier);
 
     final iosBlockers = Platform.isIOS
         ? adblock.buildIosContentBlockers(
-            globalEnabled: browserState.appSettings.adblockGlobalEnabled,
-            allowedDomains: browserState.allowedAdblockDomains,
+            globalEnabled: adblockGlobalEnabled,
+            allowedDomains: allowedDomains,
           )
         : const <ContentBlocker>[];
 
@@ -83,7 +133,7 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
         injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
         forMainFrameOnly: true,
       ),
-      if (Platform.isAndroid && browserState.appSettings.adblockGlobalEnabled)
+      if (Platform.isAndroid && adblockGlobalEnabled)
         UserScript(
           source: adblock.buildCosmeticHideScript(),
           injectionTime: UserScriptInjectionTime.AT_DOCUMENT_END,
@@ -91,19 +141,20 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
         ),
     ]);
 
-    final ua = widget.tab.isDesktopMode
+    final ua = _initialDesktopMode
         ? (Platform.isIOS
             ? MarvPageSession.desktopUserAgentIos
             : MarvPageSession.desktopUserAgentAndroid)
         : '';
 
-    return InAppWebView(
-      initialUrlRequest: URLRequest(url: WebUri(widget.tab.url)),
+    final webView = InAppWebView(
+      keepAlive: widget.keepAlive,
+      initialUrlRequest: URLRequest(url: WebUri(_initialUrl)),
       initialUserScripts: userScripts,
       findInteractionController: _findController,
       pullToRefreshController: _pullToRefresh,
       initialSettings: InAppWebViewSettings(
-        incognito: widget.tab.isPrivate,
+        incognito: _isPrivate,
         javaScriptEnabled: true,
         javaScriptCanOpenWindowsAutomatically: true,
         supportMultipleWindows: true,
@@ -119,21 +170,22 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
         builtInZoomControls: true,
         displayZoomControls: false,
         safeBrowsingEnabled: true,
-        cacheEnabled: !widget.tab.isPrivate,
-        clearCache: widget.tab.isPrivate,
+        cacheEnabled: !_isPrivate,
+        clearCache: _isPrivate,
         userAgent: ua,
-        preferredContentMode: widget.tab.isDesktopMode
+        preferredContentMode: _initialDesktopMode
             ? UserPreferredContentMode.DESKTOP
             : UserPreferredContentMode.RECOMMENDED,
         contentBlockers: iosBlockers,
       ),
       onWebViewCreated: (webController) {
         final session = MarvPageSession(
-          tabId: widget.tab.id,
+          tabId: widget.tabId,
           webViewController: webController,
           findController: _findController,
         );
-        controller.registerSession(widget.tab.id, session);
+        _activeSession = session;
+        controller.registerSession(widget.tabId, session);
 
         webController.addJavaScriptHandler(
           handlerName: 'marvBridge',
@@ -142,7 +194,7 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
               final msg = args.first as Map;
               final type = msg['type'] as String? ?? '';
               final payload = (msg['payload'] as Map?) ?? const {};
-              controller.onBridgeMessage(widget.tab.id, type, payload);
+              controller.onBridgeMessage(widget.tabId, type, payload);
             }
             return null;
           },
@@ -167,18 +219,16 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
       shouldInterceptRequest: Platform.isAndroid
           ? (webController, request) async {
               final reqUrl = request.url.toString();
-              final currentTab =
-                  ref.read(browserControllerProvider).tabById(widget.tab.id);
+              final currentState = ref.read(browserControllerProvider);
+              final currentTab = currentState.tabById(widget.tabId);
               final pageHost = UrlUtils.extractHost(currentTab?.url ?? '');
-              final shieldOn = ref
-                  .read(browserControllerProvider)
-                  .isShieldEnabledForHost(pageHost);
+              final shieldOn = currentState.isShieldEnabledForHost(pageHost);
               if (adblock.shouldBlockRequest(
                 requestUrl: reqUrl,
                 pageHost: pageHost,
                 shieldEnabledForSite: shieldOn,
               )) {
-                controller.incrementBlockedRequest(widget.tab.id);
+                controller.incrementBlockedRequest(widget.tabId);
                 return WebResourceResponse(
                   contentType: 'text/plain',
                   statusCode: 204,
@@ -199,40 +249,59 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
       onLoadStart: (webController, url) {
         final urlStr = url?.toString() ?? '';
         if (urlStr.isNotEmpty) {
-          controller.onWebViewNavigationStart(widget.tab.id, urlStr);
+          controller.onWebViewNavigationStart(widget.tabId, urlStr);
         }
       },
+      onPageCommitVisible: (webController, url) {
+        _clearWakeSnapshot();
+      },
       onProgressChanged: (webController, progress) {
+        if (progress >= 40) {
+          _clearWakeSnapshot();
+        }
         if (progress == 100) {
           _pullToRefresh?.endRefreshing();
         }
-        controller.onWebViewProgress(widget.tab.id, progress);
+        controller.onWebViewProgress(widget.tabId, progress);
       },
       onLoadStop: (webController, url) async {
         _pullToRefresh?.endRefreshing();
-        final urlStr = url?.toString() ?? widget.tab.url;
+        _clearWakeSnapshot();
+
+        final currentTab =
+            ref.read(browserControllerProvider).tabById(widget.tabId);
+        final urlStr = url?.toString() ?? currentTab?.url ?? _initialUrl;
         final title = await webController.getTitle();
         final canBack = await webController.canGoBack();
         final canForward = await webController.canGoForward();
         await controller.onWebViewLoadStop(
-          tabId: widget.tab.id,
+          tabId: widget.tabId,
           url: urlStr,
           title: title,
           canGoBack: canBack,
           canGoForward: canForward,
         );
-        // Restore saved scroll offset after hibernation
-        if (widget.tab.scrollY > 0) {
-          await webController.scrollTo(
-            x: widget.tab.scrollX,
-            y: widget.tab.scrollY,
-            animated: false,
-          );
+
+        // One-shot scroll restoration ONLY when waking a genuinely hibernated tab.
+        if (_pendingScrollRestore) {
+          _pendingScrollRestore = false;
+          _wakingFromHibernation = false;
+          controller.markHibernationWakeComplete(widget.tabId);
+          if (_savedScrollY > 0 || _savedScrollX > 0) {
+            await webController.scrollTo(
+              x: _savedScrollX,
+              y: _savedScrollY,
+              animated: false,
+            );
+          }
+        } else if (_wakingFromHibernation) {
+          _wakingFromHibernation = false;
+          controller.markHibernationWakeComplete(widget.tabId);
         }
       },
       onTitleChanged: (webController, title) {
         if (title != null) {
-          controller.onWebViewTitleChanged(widget.tab.id, title);
+          controller.onWebViewTitleChanged(widget.tabId, title);
         }
       },
       onDownloadStartRequest: (webController, downloadRequest) async {
@@ -243,7 +312,7 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
               url: dlUrl,
               suggestedFileName: downloadRequest.suggestedFilename,
               mimeType: downloadRequest.mimeType,
-              isPrivate: widget.tab.isPrivate,
+              isPrivate: _isPrivate,
             );
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -253,7 +322,44 @@ class _MarvWebViewHostState extends ConsumerState<MarvWebViewHost> {
       },
       onReceivedError: (webController, request, error) {
         _pullToRefresh?.endRefreshing();
+        _clearWakeSnapshot();
       },
+      onRenderProcessGone: (webController, detail) {
+        controller.onWebViewRendererTerminated(widget.tabId);
+      },
+      onWebContentProcessDidTerminate: (webController) {
+        controller.onWebViewRendererTerminated(widget.tabId);
+      },
+    );
+
+    if (_wakeSnapshotPath == null) {
+      return webView;
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        webView,
+        if (_wakeSnapshotMounted)
+          IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: _showWakeSnapshot ? 1.0 : 0.0,
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeOut,
+              onEnd: () {
+                if (!_showWakeSnapshot && mounted) {
+                  setState(() => _wakeSnapshotMounted = false);
+                }
+              },
+              child: Image.file(
+                File(_wakeSnapshotPath!),
+                fit: BoxFit.cover,
+                alignment: Alignment.topCenter,
+                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

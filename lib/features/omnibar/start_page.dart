@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -310,192 +309,182 @@ class _StartPageState extends ConsumerState<StartPage> {
 
                 const SizedBox(height: 26),
 
-                // Intent-First Command / Search Bar
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(22),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: palette.surfaceElevated.withValues(alpha: 0.92),
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(
-                          color: _focusNode.hasFocus
-                              ? accent.withValues(alpha: 0.65)
-                              : palette.hairline,
-                          width: 1.0,
+                // Intent-First Command / Search Bar (fast solid-elevated surface, zero blur lag)
+                Container(
+                  decoration: BoxDecoration(
+                    color: palette.surfaceElevated,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: _focusNode.hasFocus
+                          ? accent.withValues(alpha: 0.65)
+                          : palette.hairline,
+                      width: 1.0,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: palette.isDark ? 0.28 : 0.06,
                         ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(
-                              alpha: palette.isDark ? 0.28 : 0.06,
-                            ),
-                            blurRadius: 24,
-                            offset: const Offset(0, 8),
-                          ),
-                        ],
+                        blurRadius: 20,
+                        offset: const Offset(0, 6),
                       ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 4,
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 4,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              _askAiMode && aiAvailable
+                                  ? Icons.auto_awesome_rounded
+                                  : Icons.search_rounded,
+                              size: 20,
+                              color: accent,
                             ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  _askAiMode && aiAvailable
-                                      ? Icons.auto_awesome_rounded
-                                      : Icons.search_rounded,
-                                  size: 20,
-                                  color: accent,
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: TextField(
+                                controller: _inputCtrl,
+                                focusNode: _focusNode,
+                                textInputAction: TextInputAction.go,
+                                keyboardType: TextInputType.url,
+                                autocorrect: false,
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  color: palette.inkPrimary,
                                 ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: TextField(
-                                    controller: _inputCtrl,
-                                    focusNode: _focusNode,
-                                    textInputAction: TextInputAction.go,
-                                    keyboardType: TextInputType.url,
-                                    autocorrect: false,
-                                    style: TextStyle(
-                                      fontSize: 16,
-                                      color: palette.inkPrimary,
-                                    ),
-                                    decoration: InputDecoration(
-                                      hintText: _askAiMode && aiAvailable
-                                          ? 'Ask Marv anything or browse for me…'
-                                          : 'Search ${state.defaultSearchEngine.name}, URL, or !bang…',
-                                      hintStyle: TextStyle(
-                                        color: palette.inkMuted,
-                                        fontSize: 15.5,
-                                      ),
-                                      border: InputBorder.none,
-                                      enabledBorder: InputBorder.none,
-                                      focusedBorder: InputBorder.none,
-                                      filled: false,
-                                      contentPadding:
-                                          const EdgeInsets.symmetric(
-                                        vertical: 14,
-                                      ),
-                                    ),
-                                    onChanged: _onQueryChanged,
-                                    onSubmitted: _submit,
+                                decoration: InputDecoration(
+                                  hintText: _askAiMode && aiAvailable
+                                      ? 'Ask Marvin anything or browse for me…'
+                                      : 'Search ${state.defaultSearchEngine.name}, URL, or !bang…',
+                                  hintStyle: TextStyle(
+                                    color: palette.inkMuted,
+                                    fontSize: 15.5,
+                                  ),
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
+                                  filled: false,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    vertical: 14,
                                   ),
                                 ),
-                                if (_inputCtrl.text.isNotEmpty)
-                                  IconButton(
-                                    icon: Icon(
-                                      Icons.close_rounded,
-                                      size: 18,
-                                      color: palette.inkMuted,
-                                    ),
-                                    onPressed: () {
-                                      _inputCtrl.clear();
-                                      setState(() => _suggestions = const []);
-                                    },
-                                  )
-                                else if (aiAvailable)
-                                  GestureDetector(
-                                    onTap: () =>
-                                        setState(() => _askAiMode = !_askAiMode),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: _askAiMode
-                                            ? accent.withValues(alpha: 0.18)
-                                            : palette.canvas,
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(
-                                          color: _askAiMode
-                                              ? accent
-                                              : palette.hairline,
-                                        ),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.auto_awesome_rounded,
-                                            size: 13,
-                                            color: _askAiMode
-                                                ? accent
-                                                : palette.inkMuted,
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            _askAiMode ? 'Ask Marv' : 'AI',
-                                            style: TextStyle(
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w600,
-                                              color: _askAiMode
-                                                  ? accent
-                                                  : palette.inkMuted,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  )
-                                else
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 9,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: palette.canvas,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border:
-                                          Border.all(color: palette.hairline),
-                                    ),
-                                    child: Text(
-                                      '!bang',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w500,
-                                        color: palette.inkMuted,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          if (_suggestions.isNotEmpty) ...[
-                            Divider(height: 1, color: palette.hairline),
-                            ..._suggestions.map(
-                              (s) => _SuggestionTile(
-                                suggestion: s,
-                                accent: accent,
-                                onTap: () {
-                                  if (s.kind == SuggestionKind.bang) {
-                                    _inputCtrl.text = s.target;
-                                    _inputCtrl.selection =
-                                        TextSelection.collapsed(
-                                      offset: s.target.length,
-                                    );
-                                    _onQueryChanged(s.target);
-                                  } else if (s.kind == SuggestionKind.openTab &&
-                                      s.tabId != null) {
-                                    ref
-                                        .read(
-                                            browserControllerProvider.notifier)
-                                        .selectTab(s.tabId!);
-                                  } else {
-                                    _submit(s.target);
-                                  }
-                                },
+                                onChanged: _onQueryChanged,
+                                onSubmitted: _submit,
                               ),
                             ),
+                            if (_inputCtrl.text.isNotEmpty)
+                              IconButton(
+                                icon: Icon(
+                                  Icons.close_rounded,
+                                  size: 18,
+                                  color: palette.inkMuted,
+                                ),
+                                onPressed: () {
+                                  _inputCtrl.clear();
+                                  setState(() => _suggestions = const []);
+                                },
+                              )
+                            else if (aiAvailable)
+                              GestureDetector(
+                                onTap: () =>
+                                    setState(() => _askAiMode = !_askAiMode),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: _askAiMode
+                                        ? accent.withValues(alpha: 0.18)
+                                        : palette.canvas,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: _askAiMode
+                                          ? accent
+                                          : palette.hairline,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.auto_awesome_rounded,
+                                        size: 13,
+                                        color: _askAiMode
+                                            ? accent
+                                            : palette.inkMuted,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        _askAiMode ? 'Ask Marvin' : 'Marvin',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: _askAiMode
+                                              ? accent
+                                              : palette.inkMuted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            else
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: palette.canvas,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: palette.hairline),
+                                ),
+                                child: Text(
+                                  '!bang',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: palette.inkMuted,
+                                  ),
+                                ),
+                              ),
                           ],
-                        ],
+                        ),
                       ),
-                    ),
+                      if (_suggestions.isNotEmpty) ...[
+                        Divider(height: 1, color: palette.hairline),
+                        ..._suggestions.map(
+                          (s) => _SuggestionTile(
+                            suggestion: s,
+                            accent: accent,
+                            onTap: () {
+                              if (s.kind == SuggestionKind.bang) {
+                                _inputCtrl.text = s.target;
+                                _inputCtrl.selection = TextSelection.collapsed(
+                                  offset: s.target.length,
+                                );
+                                _onQueryChanged(s.target);
+                              } else if (s.kind == SuggestionKind.openTab &&
+                                  s.tabId != null) {
+                                ref
+                                    .read(browserControllerProvider.notifier)
+                                    .selectTab(s.tabId!);
+                              } else {
+                                _submit(s.target);
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
 

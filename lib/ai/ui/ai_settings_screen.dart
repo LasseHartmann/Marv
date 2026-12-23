@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../app/theme/marv_theme.dart';
 import '../../core/providers.dart';
+import '../../core/widgets/marv_sheet_drag_header.dart';
 import '../models/ai_models.dart';
 
 /// BYOK Marv AI Settings Sheet:
@@ -20,11 +21,14 @@ class AiSettingsSheet extends ConsumerStatefulWidget {
 
 class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
   final TextEditingController _instructionsCtrl = TextEditingController();
+  final DraggableScrollableController _sheetCtrl =
+      DraggableScrollableController();
   bool _instructionsLoaded = false;
 
   @override
   void dispose() {
     _instructionsCtrl.dispose();
+    _sheetCtrl.dispose();
     super.dispose();
   }
 
@@ -42,9 +46,12 @@ class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
     final active = ai.activeProvider;
 
     return DraggableScrollableSheet(
+      controller: _sheetCtrl,
       initialChildSize: 0.88,
-      minChildSize: 0.55,
+      minChildSize: 0.45,
       maxChildSize: 0.96,
+      snap: true,
+      snapSizes: const [0.55, 0.88, 0.96],
       expand: false,
       builder: (context, scrollController) {
         return Container(
@@ -54,39 +61,37 @@ class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
           ),
           child: Column(
             children: [
-              const SizedBox(height: 10),
-              Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: palette.hairline,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.auto_awesome_rounded,
-                      size: 20,
-                      color: palette.accent,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Marv AI (BYOK)',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: palette.inkPrimary,
+              MarvSheetDragHandle(
+                controller: _sheetCtrl,
+                minSize: 0.45,
+                maxSize: 0.96,
+                snapSizes: const [0.55, 0.88, 0.96],
+                onDismiss: () => Navigator.pop(context),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 12, 10),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 20,
+                        color: palette.accent,
                       ),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Text(
+                        'Marvin (BYOK)',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          color: palette.inkPrimary,
+                        ),
+                      ),
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               Divider(height: 1, color: palette.hairline),
@@ -128,8 +133,8 @@ class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
                               children: [
                                 Text(
                                   ai.isAiEnabled
-                                      ? 'Marv AI Enabled · ${active?.name}'
-                                      : 'Add an AI Key to Enable Marv AI',
+                                      ? 'Marvin Enabled · ${active?.name}'
+                                      : 'Add an AI Key to Enable Marvin',
                                   style: TextStyle(
                                     fontWeight: FontWeight.w600,
                                     color: palette.inkPrimary,

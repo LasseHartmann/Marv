@@ -5,20 +5,38 @@ import '../../app/theme/marv_theme.dart';
 import '../../core/models/browser_models.dart';
 import '../../core/providers.dart';
 import '../../core/utils/url_utils.dart';
+import '../../core/widgets/marv_sheet_drag_header.dart';
 
-class DownloadsSheet extends ConsumerWidget {
+class DownloadsSheet extends ConsumerStatefulWidget {
   const DownloadsSheet({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<DownloadsSheet> createState() => _DownloadsSheetState();
+}
+
+class _DownloadsSheetState extends ConsumerState<DownloadsSheet> {
+  final DraggableScrollableController _sheetCtrl =
+      DraggableScrollableController();
+
+  @override
+  void dispose() {
+    _sheetCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final downloads = ref.watch(downloadControllerProvider);
     final ctrl = ref.read(downloadControllerProvider.notifier);
     final palette = context.marv;
 
     return DraggableScrollableSheet(
+      controller: _sheetCtrl,
       initialChildSize: 0.7,
-      minChildSize: 0.45,
+      minChildSize: 0.4,
       maxChildSize: 0.92,
+      snap: true,
+      snapSizes: const [0.5, 0.7, 0.92],
       expand: false,
       builder: (context, scrollController) {
         return Container(
@@ -28,33 +46,31 @@ class DownloadsSheet extends ConsumerWidget {
           ),
           child: Column(
             children: [
-              const SizedBox(height: 10),
-              Container(
-                width: 38,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: palette.hairline,
-                  borderRadius: BorderRadius.circular(999),
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 16, 10),
-                child: Row(
-                  children: [
-                    Text(
-                      'Downloads',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w600,
-                        color: palette.inkPrimary,
+              MarvSheetDragHandle(
+                controller: _sheetCtrl,
+                minSize: 0.4,
+                maxSize: 0.92,
+                snapSizes: const [0.5, 0.7, 0.92],
+                onDismiss: () => Navigator.pop(context),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 16, 10),
+                  child: Row(
+                    children: [
+                      Text(
+                        'Downloads',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                          color: palette.inkPrimary,
+                        ),
                       ),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.pop(context),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               Divider(height: 1, color: palette.hairline),

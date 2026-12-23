@@ -529,7 +529,7 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                           ),
                         if (aiAvailable)
                           IconButton(
-                            tooltip: 'Marv AI (⌘E)',
+                            tooltip: 'Marvin (⌘E)',
                             visualDensity: VisualDensity.compact,
                             icon: Icon(
                               Icons.auto_awesome_rounded,
@@ -613,7 +613,7 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                                   Icons.auto_awesome_rounded,
                                   size: 16,
                                 ),
-                                label: const Text('Ask Marv'),
+                                label: const Text('Ask Marvin'),
                               ),
                             ),
                           if (state.findInPageOpen)
@@ -787,7 +787,7 @@ class _TabletSidebar extends ConsumerWidget {
         Row(
           children: [
             Text(
-              'SPACES',
+              'TAB GROUPS',
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: FontWeight.w700,
@@ -807,35 +807,33 @@ class _TabletSidebar extends ConsumerWidget {
           ],
         ),
         const SizedBox(height: 6),
-        for (final space in state.spaces)
+        for (final group in state.tabGroups)
           Padding(
             padding: const EdgeInsets.only(bottom: 3),
             child: ListTile(
               dense: true,
               visualDensity: VisualDensity.compact,
-              selected: space.id == state.activeSpaceId,
-              selectedTileColor: space.accentColor.withValues(alpha: 0.14),
+              selected: group.id == state.activeSpaceId,
+              selectedTileColor: group.accentColor.withValues(alpha: 0.14),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(11),
               ),
               leading: Icon(
-                spaceIconData(space.iconName),
+                spaceIconData(group.iconName),
                 size: 18,
-                color: space.isPrivate
-                    ? palette.privateAccent
-                    : space.accentColor,
+                color: group.accentColor,
               ),
               title: Text(
-                space.name,
+                group.name,
                 style: TextStyle(
                   fontSize: 13.5,
-                  fontWeight: space.id == state.activeSpaceId
+                  fontWeight: group.id == state.activeSpaceId
                       ? FontWeight.w600
                       : FontWeight.w400,
                   color: palette.inkPrimary,
                 ),
               ),
-              onTap: () => ctrl.switchSpace(space.id),
+              onTap: () => ctrl.switchSpace(group.id),
             ),
           ),
 

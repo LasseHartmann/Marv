@@ -13,12 +13,14 @@ void main() {
   }
 
   group('MarvDatabase & BackupService', () {
-    test('seeds default Spaces, Google engine, bangs, and starter favorites', () async {
+    test('seeds default Main Tab Group, Google engine, bangs, and starter favorites', () async {
       final db = await openInMemoryDb();
       addTearDown(db.close);
 
       final spaces = await db.getSpaces();
-      expect(spaces.map((s) => s.name), containsAll(['Personal', 'Work', 'Private']));
+      final groups = spaces.where((s) => !s.isPrivate).toList();
+      expect(groups.map((s) => s.name), ['Main']);
+      expect(spaces.any((s) => s.isPrivate), isTrue);
 
       final engines = await db.getSearchEngines();
       final google = engines.firstWhere((e) => e.isDefault);

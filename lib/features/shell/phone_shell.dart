@@ -1,4 +1,4 @@
-import 'dart:ui';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,20 +12,18 @@ import '../../core/providers.dart';
 import '../../core/utils/url_utils.dart';
 import '../omnibar/omnibar_overlay.dart';
 import '../page_tools/find_in_page_bar.dart';
+import '../tabs/window_deck_overview.dart';
 import 'widgets/browser_viewport_area.dart';
 
 /// Dia-inspired Phone Shell (< 768dp):
-/// - Zero-overlap docked bottom pill tray on web pages so fixed bottom bars and
-///   non-scrollable web apps are never blocked
-/// - Adaptive page-matched tray color sampled from the website's bottom edge
-/// - Collapses into a slim ~28dp domain strip on scroll down OR manual swipe-down
-///   on the pill (works on non-scrollable apps too!)
-/// - Swipe left/right on pill switches tabs; swipe up opens Tab Grid
-/// - Interactive screen-edge back/forward gestures
+/// - Zero-overlap docked bottom pill tray on web pages tinted to the page's bottom color
+/// - Pull-only collapse/expand (never moves on page scroll)
+/// - Interactive 1:1 pull-up morph from the EXPANDED bottom pill into the
+///   Arc-style horizontal overlapping Window Deck (disabled on collapsed strip!)
+/// - Swipe left/right on pill/strip switches tabs while preserving tucked state
 class PhoneShell extends ConsumerStatefulWidget {
   const PhoneShell({
     super.key,
-    required this.onOpenTabSwitcher,
     required this.onOpenSiteInfo,
     required this.onOpenQuickMenu,
     required this.onOpenBookmarks,
@@ -35,7 +33,6 @@ class PhoneShell extends ConsumerStatefulWidget {
     required this.onOpenAiSettings,
   });
 
-  final VoidCallback onOpenTabSwitcher;
   final VoidCallback onOpenSiteInfo;
   final VoidCallback onOpenQuickMenu;
   final VoidCallback onOpenBookmarks;
@@ -48,13 +45,72 @@ class PhoneShell extends ConsumerStatefulWidget {
   ConsumerState<PhoneShell> createState() => _PhoneShellState();
 }
 
-class _PhoneShellState extends ConsumerState<PhoneShell> {
+class _PhoneShellState extends ConsumerState<PhoneShell>
+    with SingleTickerProviderStateMixin {
   double _pillDragDx = 0;
+  double _pillDownDy = 0;
   double _edgeSwipeDx = 0;
   bool _edgeFromLeft = true;
+  bool _draggingOverview = false;
+
+  late final AnimationController _overviewCtrl;
+  final DraggableScrollableController _marvinSheetCtrl =
+      DraggableScrollableController();
+
+  @override
+  void initState() {
+    super.initState();
+    _overviewCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+      value: 0.0,
+    );
+  }
+
+  @override
+  void dispose() {
+    _overviewCtrl.dispose();
+    _marvinSheetCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openOverviewAnimated() async {
+    final ctrl = ref.read(browserControllerProvider.notifier);
+    ctrl.captureActiveTabSnapshot();
+    ctrl.setTabOverviewOpen(true);
+    HapticFeedback.lightImpact();
+    await _overviewCtrl.animateTo(
+      1.0,
+      duration: const Duration(milliseconds: 270),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  Future<void> _closeOverviewAnimated() async {
+    ref.read(browserControllerProvider.notifier).setTabOverviewOpen(false);
+    await _overviewCtrl.animateTo(
+      0.0,
+      duration: const Duration(milliseconds: 230),
+      curve: Curves.easeOutCubic,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    // Sync programmatic Back-button close of tab overview
+    ref.listen<bool>(
+      browserControllerProvider.select((s) => s.tabOverviewOpen),
+      (prev, next) {
+        if (prev == true && next == false && _overviewCtrl.value > 0) {
+          _overviewCtrl.animateTo(
+            0.0,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      },
+    );
+
     final state = ref.watch(browserControllerProvider);
     final ctrl = ref.read(browserControllerProvider.notifier);
     final ai = ref.watch(aiControllerProvider);
@@ -79,8 +135,6 @@ class _PhoneShellState extends ConsumerState<PhoneShell> {
       strength: 0.14,
     );
 
-    // Adaptive page-matched bottom tray (Safari/Dia style): blends seamlessly
-    // into light or dark web pages while keeping Private Space gently accented.
     final Color bottomTrayBg;
     if (state.isPrivateSpaceActive) {
       bottomTrayBg = palette.tintedFrame(
@@ -99,11 +153,9 @@ class _PhoneShellState extends ConsumerState<PhoneShell> {
         trayIsLight ? const Color(0xFF171614) : const Color(0xFFF3F2EE);
     final trayMutedInk =
         trayIsLight ? const Color(0xFF5A564F) : const Color(0xFFA2A6B3);
-    final trayHairline = trayIsLight
-        ? const Color(0x18000000)
-        : const Color(0x22FFFFFF);
+    final trayHairline =
+        trayIsLight ? const Color(0x18000000) : const Color(0x22FFFFFF);
 
-    // Floating pill sits inside the adaptive tray with crisp elevated contrast
     final Color pillBg;
     if (isWebPage) {
       pillBg = trayIsLight
@@ -112,316 +164,422 @@ class _PhoneShellState extends ConsumerState<PhoneShell> {
     } else {
       pillBg = palette.tintedChrome(
         pageColor,
-        fallbackAccent: state.isPrivateSpaceActive ? palette.privateAccent : null,
+        fallbackAccent:
+            state.isPrivateSpaceActive ? palette.privateAccent : null,
         strength: 0.18,
       );
     }
 
     final collapsed = state.bottomPillCollapsed && isWebPage;
-    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final bottomSafe = MediaQuery.paddingOf(context).bottom;
-    final showWebTray = isWebPage &&
-        !state.omnibarOpen &&
+    final overlaysClosed = !state.omnibarOpen &&
         !state.findInPageOpen &&
-        !(aiAvailable && ai.panelOpen) &&
-        keyboardInset < 60;
-    final showStartPagePill = !isWebPage &&
-        !state.omnibarOpen &&
-        !state.findInPageOpen &&
-        !(aiAvailable && ai.panelOpen) &&
-        keyboardInset < 60;
+        !(aiAvailable && ai.panelOpen);
+
+    // Core live browsing surface (isolated from viewInsets for 120fps Gboard!)
+    // Structural invariant: index 0 is ALWAYS the top-wash spacer (0px on blank
+    // Start Pages) and index 1 is ALWAYS the keyed BrowserViewportArea so
+    // switching to/from a blank tab never shifts indices or unmounts WebViews.
+    final liveBrowserSurface = Column(
+      children: [
+        AnimatedContainer(
+          key: const ValueKey('phone_top_wash'),
+          duration: MarvMotion.tintTransition,
+          curve: MarvMotion.calmCurve,
+          height: isWebPage ? MediaQuery.paddingOf(context).top : 0,
+          color: topWash,
+        ),
+        Expanded(
+          key: const ValueKey('phone_viewport_expanded'),
+          child: Stack(
+            children: [
+              BrowserViewportArea(
+                key: const ValueKey('phone_browser_viewport'),
+                allowSplitView: false,
+                onOpenBookmarks: widget.onOpenBookmarks,
+                onOpenReadingList: widget.onOpenReadingList,
+                onOpenHistory: widget.onOpenHistory,
+                onOpenDownloads: widget.onOpenDownloads,
+              ),
+              if (aiAvailable) const AgentLiveOverlay(),
+            ],
+          ),
+        ),
+        if (isWebPage && overlaysClosed)
+          Builder(
+            builder: (context) {
+              final kbInset = MediaQuery.viewInsetsOf(context).bottom;
+              if (kbInset >= 60) {
+                return SizedBox(height: kbInset);
+              }
+              return _buildPillGestureWrapper(
+                ctrl: ctrl,
+                collapsed: collapsed,
+                translateChild: false,
+                child: AnimatedContainer(
+                  duration: MarvMotion.chromeCollapse,
+                  curve: MarvMotion.calmCurve,
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    color: bottomTrayBg,
+                    border: Border(
+                      top: BorderSide(color: trayHairline, width: 0.6),
+                    ),
+                  ),
+                  padding: EdgeInsets.fromLTRB(
+                    12,
+                    collapsed ? 4 : 7,
+                    12,
+                    bottomSafe + (collapsed ? 4 : 8),
+                  ),
+                  child: Transform.translate(
+                    offset: Offset(_pillDragDx * 0.25, 0),
+                    child: _FloatingBottomPill(
+                      tab: activeTab,
+                      collapsed: collapsed,
+                      pillColor: pillBg,
+                      inkPrimary: trayInk,
+                      inkSecondary: trayMutedInk,
+                      hairline: trayHairline,
+                      accent: spaceAccent,
+                      tabCount: state.activeSpaceTabs.length,
+                      isPrivate: state.isPrivateSpaceActive,
+                      showAiButton: aiAvailable,
+                      isDockedTray: true,
+                      onTapAi: aiCtrl.openPanel,
+                      onExpand: () => ctrl.setBottomPillCollapsed(false),
+                      onTapAddress: () => ctrl.setOmnibarOpen(true),
+                      onTapShield: widget.onOpenSiteInfo,
+                      onTapReload: ctrl.reloadOrStop,
+                      onTapTabs: _openOverviewAnimated,
+                      onTapMenu: widget.onOpenQuickMenu,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    );
 
     return Scaffold(
       backgroundColor: palette.canvas,
       resizeToAvoidBottomInset: false,
-      body: Stack(
-        children: [
-          Column(
-            children: [
-              // Dynamic page-tinted top safe area (seamless on blank Start Page)
-              if (isWebPage)
-                AnimatedContainer(
-                  duration: MarvMotion.tintTransition,
-                  curve: MarvMotion.calmCurve,
-                  height: MediaQuery.paddingOf(context).top,
-                  color: topWash,
-                ),
+      body: AnimatedBuilder(
+        animation: _overviewCtrl,
+        child: liveBrowserSurface,
+        builder: (context, liveChild) {
+          final t = _overviewCtrl.value;
+          final inMorph = t > 0.001 && t < 0.995;
+          final fullyOpen = t >= 0.995;
+          final screenSize = MediaQuery.sizeOf(context);
+          final cardSize = WindowDeckOverview.computeCardSize(
+            screenSize,
+            isTablet: false,
+          );
+          final targetScale = math.min(
+            cardSize.width / math.max(1.0, screenSize.width),
+            cardSize.height / math.max(1.0, screenSize.height),
+          );
+          final currentScale = 1.0 - (1.0 - targetScale) * t;
+          final currentRadius = 26.0 * t;
 
-              // WebView Viewport — NEVER overlapped by the docked bottom tray!
-              Expanded(
-                child: Stack(
-                  children: [
-                    BrowserViewportArea(
-                      allowSplitView: false,
-                      onOpenBookmarks: widget.onOpenBookmarks,
-                      onOpenReadingList: widget.onOpenReadingList,
-                      onOpenHistory: widget.onOpenHistory,
-                      onOpenDownloads: widget.onOpenDownloads,
+          return Stack(
+            children: [
+              // 1. Arc Window Deck behind the morphing live page while pulling up.
+              // Always occupies Stack index 0 so `live_browser_surface_slot`
+              // stays permanently at index 1 and never shifts or unmounts.
+              Positioned.fill(
+                key: const ValueKey('overview_morph_backdrop'),
+                child: inMorph
+                    ? IgnorePointer(
+                        child: WindowDeckOverview(
+                          isTablet: false,
+                          morphProgress: t,
+                          hideCenterCard: true,
+                          onSelectTab: (_) async {},
+                          onDismiss: () {},
+                          onCreateNewTab: () async {},
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+
+              // 2. Live Browser Surface — morphs 1:1 into the center window slot!
+              // Structural invariant: keep Offstage -> IgnorePointer ->
+              // Transform.scale -> DecoratedBox -> ClipRRect -> liveChild
+              // permanently in the tree at Stack index 1 so opening/closing
+              // the Window Deck NEVER reparents or reloads any WebView.
+              Positioned.fill(
+                key: const ValueKey('live_browser_surface_slot'),
+                child: Offstage(
+                  offstage: fullyOpen,
+                  child: IgnorePointer(
+                    ignoring: t > 0.02,
+                    child: Transform.scale(
+                      scale: t > 0.001 ? currentScale : 1.0,
+                      alignment: Alignment.center,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                            t > 0.001 ? currentRadius : 0.0,
+                          ),
+                          boxShadow: t > 0.001
+                              ? [
+                                  BoxShadow(
+                                    color: Colors.black
+                                        .withValues(alpha: 0.28 * t),
+                                    blurRadius: 28 * t,
+                                    offset: Offset(0, 12 * t),
+                                  ),
+                                ]
+                              : null,
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(
+                            t > 0.001 ? currentRadius : 0.0,
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: liveChild,
+                        ),
+                      ),
                     ),
-                    if (aiAvailable) const AgentLiveOverlay(),
-                  ],
+                  ),
                 ),
               ),
 
-              // When typing inside a webpage input, resize cleanly above soft keyboard
-              if (isWebPage &&
-                  keyboardInset >= 60 &&
-                  !state.omnibarOpen &&
-                  !state.findInPageOpen &&
-                  !(aiAvailable && ai.panelOpen))
-                SizedBox(height: keyboardInset),
+              // 3. Fully interactive Arc Window Deck once open (`t == 1.0`)
+              if (fullyOpen)
+                Positioned.fill(
+                  key: const ValueKey('overview_interactive_deck'),
+                  child: WindowDeckOverview(
+                    isTablet: false,
+                    morphProgress: 1.0,
+                    hideCenterCard: false,
+                    onSelectTab: (tabId) async {
+                      await ctrl.selectTab(tabId);
+                      await _closeOverviewAnimated();
+                    },
+                    onDismiss: _closeOverviewAnimated,
+                    onCreateNewTab: () async {
+                      await ctrl.openNewTab();
+                      await _closeOverviewAnimated();
+                    },
+                  ),
+                ),
 
-              // Docked Adaptive Bottom Pill Tray (zero overlap with bottom site buttons!)
-              if (showWebTray)
-                _buildPillGestureWrapper(
-                  ctrl: ctrl,
-                  collapsed: collapsed,
-                  translateChild: false,
-                  child: AnimatedContainer(
-                    duration: MarvMotion.chromeCollapse,
-                    curve: MarvMotion.calmCurve,
-                    width: double.infinity,
-                    decoration: BoxDecoration(
-                      color: bottomTrayBg,
-                      border: Border(
-                        top: BorderSide(color: trayHairline, width: 0.6),
+              // 4. Screen-edge interactive Back/Forward gestures (only while browsing)
+              if (t == 0 && isWebPage && activeTab.canGoBack)
+                Positioned(
+                  left: 0,
+                  top: 100,
+                  bottom: 120,
+                  width: 22,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onHorizontalDragStart: (_) => setState(() {
+                      _edgeFromLeft = true;
+                      _edgeSwipeDx = 0;
+                    }),
+                    onHorizontalDragUpdate: (d) => setState(() {
+                      _edgeSwipeDx = (_edgeSwipeDx + d.delta.dx).clamp(0, 90);
+                    }),
+                    onHorizontalDragEnd: (_) {
+                      if (_edgeSwipeDx > 52) {
+                        HapticFeedback.lightImpact();
+                        ctrl.goBack();
+                      }
+                      setState(() => _edgeSwipeDx = 0);
+                    },
+                    onHorizontalDragCancel: () =>
+                        setState(() => _edgeSwipeDx = 0),
+                  ),
+                ),
+
+              if (t == 0 && isWebPage && activeTab.canGoForward)
+                Positioned(
+                  right: 0,
+                  top: 100,
+                  bottom: 120,
+                  width: 22,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onHorizontalDragStart: (_) => setState(() {
+                      _edgeFromLeft = false;
+                      _edgeSwipeDx = 0;
+                    }),
+                    onHorizontalDragUpdate: (d) => setState(() {
+                      _edgeSwipeDx = (_edgeSwipeDx - d.delta.dx).clamp(0, 90);
+                    }),
+                    onHorizontalDragEnd: (_) {
+                      if (_edgeSwipeDx > 52) {
+                        HapticFeedback.lightImpact();
+                        ctrl.goForward();
+                      }
+                      setState(() => _edgeSwipeDx = 0);
+                    },
+                    onHorizontalDragCancel: () =>
+                        setState(() => _edgeSwipeDx = 0),
+                  ),
+                ),
+
+              if (t == 0 && _edgeSwipeDx > 8)
+                Positioned(
+                  left: _edgeFromLeft ? 12 + (_edgeSwipeDx * 0.25) : null,
+                  right: !_edgeFromLeft ? 12 + (_edgeSwipeDx * 0.25) : null,
+                  top: screenSize.height * 0.45,
+                  child: Opacity(
+                    opacity: (_edgeSwipeDx / 52).clamp(0.2, 1.0),
+                    child: Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: _edgeSwipeDx > 52
+                            ? spaceAccent
+                            : palette.surfaceElevated.withValues(alpha: 0.92),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: palette.hairline),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.14),
+                            blurRadius: 12,
+                          ),
+                        ],
+                      ),
+                      child: Icon(
+                        _edgeFromLeft
+                            ? Icons.arrow_back_rounded
+                            : Icons.arrow_forward_rounded,
+                        size: 20,
+                        color:
+                            _edgeSwipeDx > 52 ? Colors.white : palette.inkPrimary,
                       ),
                     ),
-                    padding: EdgeInsets.fromLTRB(
-                      12,
-                      collapsed ? 4 : 7,
-                      12,
-                      bottomSafe + (collapsed ? 4 : 8),
-                    ),
-                    child: Transform.translate(
-                      offset: Offset(_pillDragDx * 0.25, 0),
-                      child: _FloatingBottomPill(
-                        tab: activeTab,
-                        collapsed: collapsed,
-                        pillColor: pillBg,
-                        inkPrimary: isWebPage ? trayInk : palette.inkPrimary,
-                        inkSecondary:
-                            isWebPage ? trayMutedInk : palette.inkSecondary,
-                        hairline: isWebPage ? trayHairline : palette.hairline,
-                        accent: spaceAccent,
-                        tabCount: state.activeSpaceTabs.length,
-                        isPrivate: state.isPrivateSpaceActive,
-                        showAiButton: aiAvailable,
-                        isDockedTray: true,
-                        onTapAi: aiCtrl.openPanel,
-                        onExpand: () => ctrl.setBottomPillCollapsed(false),
-                        onTapAddress: () => ctrl.setOmnibarOpen(true),
-                        onTapShield: widget.onOpenSiteInfo,
-                        onTapReload: ctrl.reloadOrStop,
-                        onTapTabs: widget.onOpenTabSwitcher,
-                        onTapMenu: widget.onOpenQuickMenu,
+                  ),
+                ),
+
+              // 5. Find in Page floating bar
+              if (t == 0 && state.findInPageOpen)
+                Builder(
+                  builder: (context) {
+                    final kbInset = MediaQuery.viewInsetsOf(context).bottom;
+                    return Positioned(
+                      left: 14,
+                      right: 14,
+                      bottom: kbInset + 14,
+                      child: const FindInPageBar(),
+                    );
+                  },
+                ),
+
+              // 6. Inline "Ask Marvin" chip on text selection
+              if (t == 0 &&
+                  aiAvailable &&
+                  !ai.panelOpen &&
+                  !state.omnibarOpen &&
+                  state.activeSelectionText.isNotEmpty)
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: bottomSafe + (collapsed ? 48 : 84),
+                  child: Center(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: palette.accent,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(999),
+                        ),
                       ),
+                      onPressed: () {
+                        aiCtrl.sendPrompt(
+                          prompt:
+                              'Explain or summarize this highlighted selection.',
+                          selectionExcerpt: state.activeSelectionText,
+                        );
+                      },
+                      icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                      label: const Text('Ask Marvin about selection'),
+                    ),
+                  ),
+                ),
+
+              // 7. Floating Pill on Blank Start Page (supports pull-up into Window Deck!)
+              if (!isWebPage && overlaysClosed && t < 0.995)
+                Builder(
+                  builder: (context) {
+                    if (MediaQuery.viewInsetsOf(context).bottom >= 60) {
+                      return const SizedBox.shrink();
+                    }
+                    return Positioned(
+                      left: 14,
+                      right: 14,
+                      bottom: bottomSafe + 10,
+                      child: Opacity(
+                        opacity: (1.0 - t * 2.0).clamp(0.0, 1.0),
+                        child: _buildPillGestureWrapper(
+                          ctrl: ctrl,
+                          collapsed: false,
+                          allowSwipeDownCollapse: false,
+                          child: _FloatingBottomPill(
+                            tab: activeTab,
+                            collapsed: false,
+                            pillColor: pillBg,
+                            inkPrimary: palette.inkPrimary,
+                            inkSecondary: palette.inkSecondary,
+                            hairline: palette.hairline,
+                            accent: spaceAccent,
+                            tabCount: state.activeSpaceTabs.length,
+                            isPrivate: state.isPrivateSpaceActive,
+                            showAiButton: aiAvailable,
+                            isDockedTray: false,
+                            onTapAi: aiCtrl.openPanel,
+                            onExpand: () => ctrl.setBottomPillCollapsed(false),
+                            onTapAddress: () => ctrl.setOmnibarOpen(true),
+                            onTapShield: widget.onOpenSiteInfo,
+                            onTapReload: ctrl.reloadOrStop,
+                            onTapTabs: _openOverviewAnimated,
+                            onTapMenu: widget.onOpenQuickMenu,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+
+              // 8. Full Omnibar Edit Overlay
+              if (state.omnibarOpen && activeTab != null)
+                OmnibarOverlay(
+                  tab: activeTab,
+                  onClose: () => ctrl.setOmnibarOpen(false),
+                ),
+
+              // 9. 3-Detent Draggable Marvin Phone Sheet
+              if (t == 0 && aiAvailable && ai.panelOpen)
+                Positioned.fill(
+                  child: DraggableScrollableSheet(
+                    controller: _marvinSheetCtrl,
+                    initialChildSize: ai.isStreaming ? 0.36 : 0.62,
+                    minChildSize: 0.24,
+                    maxChildSize: 0.94,
+                    snap: true,
+                    snapSizes: const [0.34, 0.62, 0.94],
+                    builder: (context, sheetScrollController) =>
+                        AiAssistantPanel(
+                      isPhoneSheet: true,
+                      scrollController: sheetScrollController,
+                      sheetController: _marvinSheetCtrl,
+                      onOpenAiSettings: widget.onOpenAiSettings,
                     ),
                   ),
                 ),
             ],
-          ),
-
-          // Left screen-edge interactive Back gesture
-          if (isWebPage && activeTab.canGoBack)
-            Positioned(
-              left: 0,
-              top: 100,
-              bottom: 120,
-              width: 22,
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onHorizontalDragStart: (_) => setState(() {
-                  _edgeFromLeft = true;
-                  _edgeSwipeDx = 0;
-                }),
-                onHorizontalDragUpdate: (d) => setState(() {
-                  _edgeSwipeDx = (_edgeSwipeDx + d.delta.dx).clamp(0, 90);
-                }),
-                onHorizontalDragEnd: (_) {
-                  if (_edgeSwipeDx > 52) {
-                    HapticFeedback.lightImpact();
-                    ctrl.goBack();
-                  }
-                  setState(() => _edgeSwipeDx = 0);
-                },
-                onHorizontalDragCancel: () => setState(() => _edgeSwipeDx = 0),
-              ),
-            ),
-
-          // Right screen-edge interactive Forward gesture
-          if (isWebPage && activeTab.canGoForward)
-            Positioned(
-              right: 0,
-              top: 100,
-              bottom: 120,
-              width: 22,
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onHorizontalDragStart: (_) => setState(() {
-                  _edgeFromLeft = false;
-                  _edgeSwipeDx = 0;
-                }),
-                onHorizontalDragUpdate: (d) => setState(() {
-                  _edgeSwipeDx = (_edgeSwipeDx - d.delta.dx).clamp(0, 90);
-                }),
-                onHorizontalDragEnd: (_) {
-                  if (_edgeSwipeDx > 52) {
-                    HapticFeedback.lightImpact();
-                    ctrl.goForward();
-                  }
-                  setState(() => _edgeSwipeDx = 0);
-                },
-                onHorizontalDragCancel: () => setState(() => _edgeSwipeDx = 0),
-              ),
-            ),
-
-          // Interactive edge-swipe directional bubble
-          if (_edgeSwipeDx > 8)
-            Positioned(
-              left: _edgeFromLeft ? 12 + (_edgeSwipeDx * 0.25) : null,
-              right: !_edgeFromLeft ? 12 + (_edgeSwipeDx * 0.25) : null,
-              top: MediaQuery.sizeOf(context).height * 0.45,
-              child: Opacity(
-                opacity: (_edgeSwipeDx / 52).clamp(0.2, 1.0),
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: _edgeSwipeDx > 52
-                        ? spaceAccent
-                        : palette.surfaceElevated.withValues(alpha: 0.92),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: palette.hairline),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.14),
-                        blurRadius: 12,
-                      ),
-                    ],
-                  ),
-                  child: Icon(
-                    _edgeFromLeft
-                        ? Icons.arrow_back_rounded
-                        : Icons.arrow_forward_rounded,
-                    size: 20,
-                    color: _edgeSwipeDx > 52 ? Colors.white : palette.inkPrimary,
-                  ),
-                ),
-              ),
-            ),
-
-          // Find in Page floating bar
-          if (state.findInPageOpen)
-            Positioned(
-              left: 14,
-              right: 14,
-              bottom: keyboardInset + 14,
-              child: const FindInPageBar(),
-            ),
-
-          // Inline "Ask Marv" chip when text is highlighted on a page
-          if (aiAvailable &&
-              !ai.panelOpen &&
-              !state.omnibarOpen &&
-              state.activeSelectionText.isNotEmpty)
-            Positioned(
-              left: 16,
-              right: 16,
-              bottom: bottomSafe + (collapsed ? 48 : 84),
-              child: Center(
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: palette.accent,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 10,
-                    ),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                  ),
-                  onPressed: () {
-                    aiCtrl.sendPrompt(
-                      prompt: 'Explain or summarize this highlighted selection.',
-                      selectionExcerpt: state.activeSelectionText,
-                    );
-                  },
-                  icon: const Icon(Icons.auto_awesome_rounded, size: 17),
-                  label: const Text('Ask Marv about selection'),
-                ),
-              ),
-            ),
-
-          // Floating Pill on Blank Start Page (flows seamlessly over Space backdrop)
-          if (showStartPagePill)
-            Positioned(
-              left: 14,
-              right: 14,
-              bottom: bottomSafe + 10,
-              child: _buildPillGestureWrapper(
-                ctrl: ctrl,
-                collapsed: false,
-                allowSwipeDownCollapse: false,
-                child: _FloatingBottomPill(
-                  tab: activeTab,
-                  collapsed: false,
-                  pillColor: pillBg,
-                  inkPrimary: palette.inkPrimary,
-                  inkSecondary: palette.inkSecondary,
-                  hairline: palette.hairline,
-                  accent: spaceAccent,
-                  tabCount: state.activeSpaceTabs.length,
-                  isPrivate: state.isPrivateSpaceActive,
-                  showAiButton: aiAvailable,
-                  isDockedTray: false,
-                  onTapAi: aiCtrl.openPanel,
-                  onExpand: () => ctrl.setBottomPillCollapsed(false),
-                  onTapAddress: () => ctrl.setOmnibarOpen(true),
-                  onTapShield: widget.onOpenSiteInfo,
-                  onTapReload: ctrl.reloadOrStop,
-                  onTapTabs: widget.onOpenTabSwitcher,
-                  onTapMenu: widget.onOpenQuickMenu,
-                ),
-              ),
-            ),
-
-          // Full Omnibar Edit Overlay
-          if (state.omnibarOpen && activeTab != null)
-            OmnibarOverlay(
-              tab: activeTab,
-              onClose: () => ctrl.setOmnibarOpen(false),
-            ),
-
-          // 3-Detent Draggable Phone AI Sheet (allows watching the live page above!)
-          if (aiAvailable && ai.panelOpen)
-            Positioned.fill(
-              child: DraggableScrollableSheet(
-                initialChildSize: ai.isStreaming ? 0.38 : 0.62,
-                minChildSize: 0.28,
-                maxChildSize: 0.93,
-                snap: true,
-                snapSizes: const [0.36, 0.62, 0.93],
-                builder: (context, sheetScrollController) => AiAssistantPanel(
-                  isPhoneSheet: true,
-                  scrollController: sheetScrollController,
-                  onOpenAiSettings: widget.onOpenAiSettings,
-                  dragHandle: Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      margin: const EdgeInsets.only(top: 10, bottom: 2),
-                      decoration: BoxDecoration(
-                        color: palette.hairline,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -452,18 +610,77 @@ class _PhoneShellState extends ConsumerState<PhoneShell> {
         setState(() => _pillDragDx = 0);
       },
       onHorizontalDragCancel: () => setState(() => _pillDragDx = 0),
+      onVerticalDragStart: (_) {
+        _pillDownDy = 0;
+        _draggingOverview = false;
+        if (!collapsed) {
+          _overviewCtrl.stop();
+          ctrl.captureActiveTabSnapshot();
+        }
+      },
+      onVerticalDragUpdate: (d) {
+        if (collapsed) {
+          // Collapsed strip NEVER pulls into Tab Overview — only expands on release!
+          return;
+        }
+        final screenH = MediaQuery.sizeOf(context).height;
+        if (_draggingOverview || d.delta.dy < -1.5) {
+          _draggingOverview = true;
+          final next =
+              (_overviewCtrl.value - (d.delta.dy / (screenH * 0.42)))
+                  .clamp(0.0, 1.0);
+          _overviewCtrl.value = next;
+        } else if (allowSwipeDownCollapse) {
+          _pillDownDy += d.delta.dy;
+        }
+      },
       onVerticalDragEnd: (details) {
         final v = details.primaryVelocity ?? 0;
-        if (collapsed && v < -140) {
-          HapticFeedback.selectionClick();
-          ctrl.setBottomPillCollapsed(false);
-        } else if (!collapsed && v < -240) {
-          HapticFeedback.lightImpact();
-          widget.onOpenTabSwitcher();
-        } else if (!collapsed && allowSwipeDownCollapse && v > 200) {
+        if (collapsed) {
+          if (v < -120) {
+            HapticFeedback.selectionClick();
+            ctrl.setBottomPillCollapsed(false);
+          }
+          return;
+        }
+
+        if (_draggingOverview) {
+          _draggingOverview = false;
+          if (_overviewCtrl.value > 0.20 || v < -320) {
+            HapticFeedback.lightImpact();
+            ctrl.setTabOverviewOpen(true);
+            _overviewCtrl.animateTo(
+              1.0,
+              duration: const Duration(milliseconds: 240),
+              curve: Curves.easeOutCubic,
+            );
+          } else {
+            ctrl.setTabOverviewOpen(false);
+            _overviewCtrl.animateTo(
+              0.0,
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+            );
+          }
+          return;
+        }
+
+        if (allowSwipeDownCollapse && (_pillDownDy > 22 || v > 180)) {
           HapticFeedback.selectionClick();
           ctrl.setBottomPillCollapsed(true);
         }
+        _pillDownDy = 0;
+      },
+      onVerticalDragCancel: () {
+        if (_draggingOverview) {
+          _draggingOverview = false;
+          _overviewCtrl.animateTo(
+            0.0,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+          );
+        }
+        _pillDownDy = 0;
       },
       child: translateChild
           ? Transform.translate(
@@ -523,7 +740,6 @@ class _FloatingBottomPill extends StatelessWidget {
         ? 'Search or enter URL'
         : UrlUtils.displayDomain(tab!.url);
 
-    // Slim docked domain strip (~26dp) when scrolled down or manually tucked
     if (collapsed) {
       return GestureDetector(
         key: const ValueKey('collapsed_domain_strip'),
@@ -566,7 +782,7 @@ class _FloatingBottomPill extends StatelessWidget {
       );
     }
 
-    final pillBody = AnimatedContainer(
+    return AnimatedContainer(
       key: const ValueKey('expanded_bottom_pill'),
       duration: MarvMotion.tintTransition,
       curve: MarvMotion.calmCurve,
@@ -596,14 +812,13 @@ class _FloatingBottomPill extends StatelessWidget {
                   color: Colors.black.withValues(
                     alpha: palette.isDark ? 0.36 : 0.10,
                   ),
-                  blurRadius: 22,
-                  offset: const Offset(0, 8),
+                  blurRadius: 18,
+                  offset: const Offset(0, 6),
                 ),
               ],
       ),
       child: Row(
         children: [
-          // Shield / SSL info trigger
           IconButton(
             tooltip: 'Site info & Shield',
             visualDensity: VisualDensity.compact,
@@ -620,8 +835,6 @@ class _FloatingBottomPill extends StatelessWidget {
             ),
             onPressed: tab == null || tab!.isBlank ? onTapAddress : onTapShield,
           ),
-
-          // Address / Domain tap target
           Expanded(
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
@@ -654,8 +867,6 @@ class _FloatingBottomPill extends StatelessWidget {
               ),
             ),
           ),
-
-          // Reload / Stop button when viewing a web page
           if (tab != null && !tab!.isBlank)
             IconButton(
               tooltip: tab!.isLoading ? 'Stop' : 'Reload',
@@ -667,11 +878,9 @@ class _FloatingBottomPill extends StatelessWidget {
               ),
               onPressed: onTapReload,
             ),
-
-          // Subtle Marv AI sparkle trigger (hidden until an API key is added)
           if (showAiButton && onTapAi != null)
             IconButton(
-              tooltip: 'Marv AI',
+              tooltip: 'Marvin',
               visualDensity: VisualDensity.compact,
               icon: Icon(
                 Icons.auto_awesome_rounded,
@@ -680,9 +889,8 @@ class _FloatingBottomPill extends StatelessWidget {
               ),
               onPressed: onTapAi,
             ),
-
-          // Tab Counter Pill
           GestureDetector(
+            key: const ValueKey('tab_counter_pill'),
             onTap: onTapTabs,
             child: Container(
               width: 28,
@@ -706,8 +914,6 @@ class _FloatingBottomPill extends StatelessWidget {
               ),
             ),
           ),
-
-          // Overflow quick menu
           IconButton(
             tooltip: 'More',
             visualDensity: VisualDensity.compact,
@@ -719,16 +925,6 @@ class _FloatingBottomPill extends StatelessWidget {
             onPressed: onTapMenu,
           ),
         ],
-      ),
-    );
-
-    if (isDockedTray) return pillBody;
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(26),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: pillBody,
       ),
     );
   }
