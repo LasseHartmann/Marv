@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../ai/models/ai_models.dart';
 import '../models/browser_models.dart';
 
 class MarvDatabase {
@@ -11,7 +12,7 @@ class MarvDatabase {
 
   final Database _db;
   static const _uuid = Uuid();
-  static const int _schemaVersion = 1;
+  static const int _schemaVersion = 3;
 
   static const String personalSpaceId = 'space-personal';
   static const String workSpaceId = 'space-work';
@@ -20,7 +21,9 @@ class MarvDatabase {
   static Future<MarvDatabase> open({Database? overrideDb}) async {
     if (overrideDb != null) {
       await _createSchema(overrideDb);
+      await _createAiSchema(overrideDb);
       await _seedDefaultsIfEmpty(overrideDb);
+      await _seedAiDefaultsIfEmpty(overrideDb);
       return MarvDatabase._(overrideDb);
     }
 
@@ -31,11 +34,24 @@ class MarvDatabase {
       version: _schemaVersion,
       onCreate: (db, version) async {
         await _createSchema(db);
+        await _createAiSchema(db);
         await _seedDefaultsIfEmpty(db);
+        await _seedAiDefaultsIfEmpty(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await _createAiSchema(db);
+          await _seedAiDefaultsIfEmpty(db);
+        }
+        if (oldVersion < 3) {
+          await _migrateLegacyModelDefaultsToDec2026(db);
+        }
       },
       onOpen: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
+        await _createAiSchema(db);
         await _seedDefaultsIfEmpty(db);
+        await _seedAiDefaultsIfEmpty(db);
       },
     );
     return MarvDatabase._(db);
@@ -167,6 +183,251 @@ class MarvDatabase {
         value TEXT NOT NULL
       )
     ''');
+  }
+
+  static Future<void> _createAiSchema(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ai_provider_configs (
+        id TEXT PRIMARY KEY,
+        provider_type TEXT NOT NULL,
+        name TEXT NOT NULL,
+        base_url TEXT NOT NULL,
+        chat_model TEXT NOT NULL,
+        vision_model TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ai_conversations (
+        id TEXT PRIMARY KEY,
+        space_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_ai_conv_space ON ai_conversations(space_id, updated_at DESC)',
+    );
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ai_messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        content_markdown TEXT NOT NULL,
+        citations_json TEXT NOT NULL DEFAULT '[]',
+        tool_trace_json TEXT NOT NULL DEFAULT '[]',
+        context_chips_json TEXT NOT NULL DEFAULT '[]',
+        created_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_ai_msg_conv ON ai_messages(conversation_id, created_at ASC)',
+    );
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ai_skills (
+        id TEXT PRIMARY KEY,
+        slug TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        prompt_template TEXT NOT NULL,
+        default_scope TEXT NOT NULL,
+        is_built_in INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS ai_memory_notes (
+        id TEXT PRIMARY KEY,
+        content TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+  }
+
+  static Future<void> _migrateLegacyModelDefaultsToDec2026(Database db) async {
+    const legacyModelMap = <String, (String chat, String vision)>{
+      'provider-gemini': ('gemini-helium', 'gemini-4-hydrogen'),
+      'provider-openai': ('gpt-5.5', 'gpt-6.3-astra'),
+      'provider-anthropic': ('claude-sonnet-5-6', 'claude-opus-5-6'),
+      'provider-openrouter': (
+        'google/gemini-helium',
+        'anthropic/claude-sonnet-5-6',
+      ),
+      'provider-xai': ('grok-4.5', 'grok-4.7'),
+      'provider-mistral': ('mistral-5-flash', 'mistral-large-latest'),
+      'provider-groq': (
+        'qwen3-32b',
+        'meta-llama/llama-4-scout-17b-16e-instruct',
+      ),
+      'provider-deepseek': ('deepseek-flash', 'deepseek-v4-pro'),
+      'provider-custom': ('gemma4', 'qwen3-vl'),
+    };
+    const oldDefaults = <String>{
+      'gemini-2.5-flash',
+      'gpt-4.1-mini',
+      'gpt-4.1',
+      'claude-sonnet-4-5',
+      'google/gemini-2.5-flash',
+      'anthropic/claude-sonnet-4.5',
+      'grok-3-mini',
+      'grok-2-vision-latest',
+      'mistral-small-latest',
+      'pixtral-large-latest',
+      'llama-3.3-70b-versatile',
+      'deepseek-chat',
+      'gemma3',
+    };
+
+    final rows = await db.query('ai_provider_configs');
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (final row in rows) {
+      final id = row['id'] as String?;
+      final target = legacyModelMap[id];
+      if (id == null || target == null) continue;
+      final curChat = row['chat_model'] as String? ?? '';
+      final curVision = row['vision_model'] as String? ?? '';
+      final nextChat = oldDefaults.contains(curChat) ? target.$1 : curChat;
+      final nextVision =
+          oldDefaults.contains(curVision) ? target.$2 : curVision;
+      if (nextChat != curChat || nextVision != curVision) {
+        await db.update(
+          'ai_provider_configs',
+          {
+            'chat_model': nextChat,
+            'vision_model': nextVision,
+            'updated_at': now,
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+      }
+    }
+  }
+
+  static Future<void> _seedAiDefaultsIfEmpty(Database db) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final existingProviders = Sqflite.firstIntValue(
+      await db.rawQuery('SELECT COUNT(*) FROM ai_provider_configs'),
+    );
+    if ((existingProviders ?? 0) == 0) {
+      final batch = db.batch();
+      for (final preset in kAiProviderPresets) {
+        batch.insert(
+          'ai_provider_configs',
+          AiProviderConfig(
+            id: preset.id,
+            type: preset.type,
+            name: preset.name,
+            baseUrl: preset.defaultBaseUrl,
+            chatModel: preset.defaultChatModel,
+            visionModel: preset.defaultVisionModel,
+            enabled: false,
+            updatedAt: now,
+          ).toMap(),
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+      await batch.commit(noResult: true);
+    }
+
+    final existingSkills = Sqflite.firstIntValue(
+      await db.rawQuery('SELECT COUNT(*) FROM ai_skills'),
+    );
+    if ((existingSkills ?? 0) == 0) {
+      final builtInSkills = [
+        AiSkill(
+          id: 'skill-summarize',
+          slug: 'summarize',
+          name: 'Summarize Page',
+          description: 'Crisp TL;DR + key takeaways of the active page',
+          promptTemplate:
+              'Read the active page and give me a concise TL;DR followed by 3–5 bullet takeaways. Include key numbers or dates if present.',
+          defaultScope: AiSkillScope.currentTab,
+          isBuiltIn: true,
+          updatedAt: now,
+        ),
+        AiSkill(
+          id: 'skill-compare',
+          slug: 'compare',
+          name: 'Compare Open Tabs',
+          description: 'Quick-read all tabs in this Space and build a comparison table',
+          promptTemplate:
+              'Quick-read all open tabs in the current Space and create a clean Markdown comparison table covering key differences, pros/cons, prices or specs, and a short recommendation.',
+          defaultScope: AiSkillScope.allTabs,
+          isBuiltIn: true,
+          updatedAt: now,
+        ),
+        AiSkill(
+          id: 'skill-brief',
+          slug: 'brief',
+          name: 'Space Brief',
+          description: 'Dia-style digest of all open tabs in the active Space',
+          promptTemplate:
+              'Quick-read every open tab in the active Space and produce a calm Space Brief: group related tabs by topic, summarize what each tab is for, and suggest next actions or tabs that can be closed.',
+          defaultScope: AiSkillScope.allTabs,
+          isBuiltIn: true,
+          updatedAt: now,
+        ),
+        AiSkill(
+          id: 'skill-extract',
+          slug: 'extract',
+          name: 'Extract Structured Data',
+          description: 'Pull tables, specs, prices, dates, or links cleanly',
+          promptTemplate:
+              'Inspect the current page and extract the key structured information (prices, dates, specs, action items, or links) into a clean Markdown table or structured list.',
+          defaultScope: AiSkillScope.currentTab,
+          isBuiltIn: true,
+          updatedAt: now,
+        ),
+        AiSkill(
+          id: 'skill-explain',
+          slug: 'explain',
+          name: 'Explain Simply',
+          description: 'Break down dense technical or legal pages clearly',
+          promptTemplate:
+              'Explain the active page (or my highlighted selection) clearly in plain language with concrete examples and highlight any important caveats.',
+          defaultScope: AiSkillScope.currentTab,
+          isBuiltIn: true,
+          updatedAt: now,
+        ),
+        AiSkill(
+          id: 'skill-draft',
+          slug: 'draft',
+          name: 'Draft & Fill Reply',
+          description: 'Draft a response using open tabs and optionally type it on the page',
+          promptTemplate:
+              'Use context from my active page and open tabs to draft a concise, natural response. If there is an obvious reply or composer field visible on the page, ask if I want you to fill it (or fill it directly if requested).',
+          defaultScope: AiSkillScope.agent,
+          isBuiltIn: true,
+          updatedAt: now,
+        ),
+        AiSkill(
+          id: 'skill-act',
+          slug: 'act',
+          name: 'Browse & Act for Me',
+          description: 'Visually inspect the website and interact with it like a user',
+          promptTemplate:
+              'Look closely at the active website using observe_page and carry out my request step-by-step like a human user (clicking, scrolling, typing, or switching tabs as needed). Pause and ask before sensitive actions.',
+          defaultScope: AiSkillScope.agent,
+          isBuiltIn: true,
+          updatedAt: now,
+        ),
+      ];
+      final batch = db.batch();
+      for (final s in builtInSkills) {
+        batch.insert('ai_skills', s.toMap(),
+            conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      await batch.commit(noResult: true);
+    }
   }
 
   static Future<void> _seedDefaultsIfEmpty(Database db) async {
@@ -720,5 +981,146 @@ class MarvDatabase {
         }
       }
     });
+  }
+
+  // ---- AI Providers, Settings, Conversations, Skills, Memory ----
+
+  Future<List<AiProviderConfig>> getAiProviderConfigs() async {
+    final rows = await _db.query('ai_provider_configs');
+    final map = {for (final r in rows) r['id'] as String: AiProviderConfig.fromMap(r)};
+    final ordered = <AiProviderConfig>[];
+    for (final preset in kAiProviderPresets) {
+      final cfg = map.remove(preset.id);
+      if (cfg != null) ordered.add(cfg);
+    }
+    ordered.addAll(map.values);
+    return ordered;
+  }
+
+  Future<void> upsertAiProviderConfig(AiProviderConfig config) async {
+    await _db.insert(
+      'ai_provider_configs',
+      config.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<AiSettings> getAiSettings() async {
+    final rows = await _db.query('app_prefs');
+    final map = {for (final r in rows) r['key'] as String: r['value'] as String};
+    return AiSettings(
+      activeProviderId: map['ai_active_provider_id'] ?? 'provider-gemini',
+      splitModelsEnabled: map['ai_split_models'] == 'true',
+      allowInPrivateSpace: map['ai_allow_private'] == 'true',
+      maxAgentSteps: int.tryParse(map['ai_max_agent_steps'] ?? '15') ?? 15,
+      customInstructions: map['ai_custom_instructions'] ?? '',
+    );
+  }
+
+  Future<void> saveAiSettings(AiSettings settings) async {
+    final entries = <String, String>{
+      'ai_active_provider_id': settings.activeProviderId,
+      'ai_split_models': settings.splitModelsEnabled.toString(),
+      'ai_allow_private': settings.allowInPrivateSpace.toString(),
+      'ai_max_agent_steps': settings.maxAgentSteps.toString(),
+      'ai_custom_instructions': settings.customInstructions,
+    };
+    final batch = _db.batch();
+    entries.forEach((k, v) {
+      batch.insert(
+        'app_prefs',
+        {'key': k, 'value': v},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
+    await batch.commit(noResult: true);
+  }
+
+  Future<List<AiConversation>> getAiConversations(String spaceId) async {
+    final rows = await _db.query(
+      'ai_conversations',
+      where: 'space_id = ?',
+      whereArgs: [spaceId],
+      orderBy: 'updated_at DESC',
+      limit: 40,
+    );
+    return rows.map(AiConversation.fromMap).toList();
+  }
+
+  Future<void> upsertAiConversation(AiConversation conv) async {
+    await _db.insert(
+      'ai_conversations',
+      conv.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteAiConversation(String conversationId) async {
+    await _db.delete('ai_messages',
+        where: 'conversation_id = ?', whereArgs: [conversationId]);
+    await _db.delete('ai_conversations',
+        where: 'id = ?', whereArgs: [conversationId]);
+  }
+
+  Future<List<AiChatMessage>> getAiMessages(String conversationId) async {
+    final rows = await _db.query(
+      'ai_messages',
+      where: 'conversation_id = ?',
+      whereArgs: [conversationId],
+      orderBy: 'created_at ASC',
+    );
+    return rows.map(AiChatMessage.fromMap).toList();
+  }
+
+  Future<void> upsertAiMessage(AiChatMessage message) async {
+    await _db.insert(
+      'ai_messages',
+      message.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<AiSkill>> getAiSkills() async {
+    final rows = await _db.query(
+      'ai_skills',
+      orderBy: 'is_built_in DESC, slug ASC',
+    );
+    return rows.map(AiSkill.fromMap).toList();
+  }
+
+  Future<void> upsertAiSkill(AiSkill skill) async {
+    await _db.insert(
+      'ai_skills',
+      skill.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteAiSkill(String id) async {
+    await _db.delete(
+      'ai_skills',
+      where: 'id = ? AND is_built_in = 0',
+      whereArgs: [id],
+    );
+  }
+
+  Future<List<AiMemoryNote>> getAiMemoryNotes() async {
+    final rows = await _db.query(
+      'ai_memory_notes',
+      orderBy: 'updated_at DESC',
+    );
+    return rows.map(AiMemoryNote.fromMap).toList();
+  }
+
+  Future<void> upsertAiMemoryNote(AiMemoryNote note) async {
+    await _db.insert(
+      'ai_memory_notes',
+      note.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteAiMemoryNote(String id) async {
+    await _db.delete('ai_memory_notes', where: 'id = ?', whereArgs: [id]);
   }
 }

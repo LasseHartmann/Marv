@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../ai/ui/ai_settings_screen.dart';
 import '../../app/theme/marv_theme.dart';
 import '../../core/models/browser_models.dart';
 import '../../core/providers.dart';
@@ -18,6 +19,7 @@ class SettingsSheet extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(browserControllerProvider);
+    final ai = ref.watch(aiControllerProvider);
     final ctrl = ref.read(browserControllerProvider.notifier);
     final settings = state.appSettings;
     final palette = context.marv;
@@ -70,6 +72,36 @@ class SettingsSheet extends ConsumerWidget {
                   controller: scrollController,
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
                   children: [
+                    _SectionTitle('Marv AI'),
+                    _SettingsCard(
+                      children: [
+                        ListTile(
+                          leading: Icon(
+                            Icons.auto_awesome_rounded,
+                            color: ai.isAiEnabled
+                                ? palette.accent
+                                : palette.inkMuted,
+                          ),
+                          title: const Text('Marv AI (BYOK)'),
+                          subtitle: Text(
+                            ai.isAiEnabled && ai.activeProvider != null
+                                ? 'Active · ${ai.activeProvider!.name} (${ai.activeProvider!.chatModel})'
+                                : 'Off · Add a Gemini, OpenAI, Claude, or custom API key',
+                          ),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: () {
+                            showModalBottomSheet<void>(
+                              context: context,
+                              isScrollControlled: true,
+                              backgroundColor: Colors.transparent,
+                              builder: (_) => const AiSettingsSheet(),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 18),
                     _SectionTitle('Appearance'),
                     _SettingsCard(
                       children: [

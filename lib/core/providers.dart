@@ -1,14 +1,18 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'backup/backup_service.dart';
-import 'database/marv_database.dart';
-import 'models/browser_models.dart';
-import 'security/os_bridge.dart';
+import '../ai/context/tab_content_cache.dart';
+import '../ai/providers/ai_provider_registry.dart';
+import '../ai/state/ai_controller.dart';
+import '../ai/storage/ai_key_vault.dart';
 import '../engine/native_input_channel.dart';
 import '../features/adblock/adblock_engine.dart';
 import '../features/downloads/download_controller.dart';
 import '../features/omnibar/omnibar_parser.dart';
 import '../features/tabs/browser_controller.dart';
+import 'backup/backup_service.dart';
+import 'database/marv_database.dart';
+import 'models/browser_models.dart';
+import 'security/os_bridge.dart';
 
 final databaseProvider = Provider<MarvDatabase>((ref) {
   throw UnimplementedError('MarvDatabase must be overridden in ProviderScope');
@@ -40,6 +44,18 @@ final bridgeScriptProvider = Provider<String>((ref) {
   throw UnimplementedError('Bridge JS script must be overridden in ProviderScope');
 });
 
+final aiKeyVaultProvider = Provider<AiKeyVault>((ref) {
+  return AiKeyVault();
+});
+
+final tabContentCacheProvider = Provider<TabContentCache>((ref) {
+  return TabContentCache();
+});
+
+final aiProviderRegistryProvider = Provider<AiProviderRegistry>((ref) {
+  return AiProviderRegistry();
+});
+
 final downloadControllerProvider =
     StateNotifierProvider<DownloadController, List<DownloadItem>>((ref) {
   final db = ref.watch(databaseProvider);
@@ -53,10 +69,31 @@ final browserControllerProvider =
   final db = ref.watch(databaseProvider);
   final adblock = ref.watch(adblockEngineProvider);
   final osBridge = ref.watch(osBridgeProvider);
+  final tabCache = ref.watch(tabContentCacheProvider);
   final ctrl = BrowserController(
     db: db,
     adblock: adblock,
     osBridge: osBridge,
+    tabCache: tabCache,
+  );
+  ctrl.initialize();
+  return ctrl;
+});
+
+final aiControllerProvider = StateNotifierProvider<AiController, AiState>((ref) {
+  final db = ref.watch(databaseProvider);
+  final keyVault = ref.watch(aiKeyVaultProvider);
+  final registry = ref.watch(aiProviderRegistryProvider);
+  final browserCtrl = ref.watch(browserControllerProvider.notifier);
+  final tabCache = ref.watch(tabContentCacheProvider);
+  final nativeInput = ref.watch(nativeInputChannelProvider);
+  final ctrl = AiController(
+    db: db,
+    keyVault: keyVault,
+    providerRegistry: registry,
+    browserController: browserCtrl,
+    tabCache: tabCache,
+    nativeInput: nativeInput,
   );
   ctrl.initialize();
   return ctrl;

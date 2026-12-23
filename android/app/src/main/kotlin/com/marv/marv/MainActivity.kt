@@ -2,6 +2,8 @@ package com.marv.marv
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -50,7 +52,7 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
-        // Reserved Phase 2 seam for synthetic OS-level pointer/touch injection
+        // Phase 2 Native Touch Synthesis for canvas & cross-origin iframe fallback
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NATIVE_INPUT_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -62,6 +64,35 @@ class MainActivity : FlutterFragmentActivity() {
                                 "phase2Ready" to true,
                             ),
                         )
+                    }
+
+                    "dispatchTap" -> {
+                        val x = (call.argument<Double>("x") ?: 0.0).toFloat()
+                        val y = (call.argument<Double>("y") ?: 0.0).toFloat()
+                        runOnUiThread {
+                            val downTime = SystemClock.uptimeMillis()
+                            val down = MotionEvent.obtain(
+                                downTime,
+                                downTime,
+                                MotionEvent.ACTION_DOWN,
+                                x,
+                                y,
+                                0,
+                            )
+                            val up = MotionEvent.obtain(
+                                downTime,
+                                downTime + 45L,
+                                MotionEvent.ACTION_UP,
+                                x,
+                                y,
+                                0,
+                            )
+                            window.decorView.dispatchTouchEvent(down)
+                            window.decorView.dispatchTouchEvent(up)
+                            down.recycle()
+                            up.recycle()
+                        }
+                        result.success(true)
                     }
 
                     else -> result.notImplemented()

@@ -1,8 +1,7 @@
 import 'package:flutter/services.dart';
 
-/// Reserved Phase 2 seam for OS-level synthetic touch/scroll input
-/// (e.g. Android MotionEvent injection when interacting with canvas apps
-/// or cross-origin iframes that ignore DOM synthetic events).
+/// OS-level synthetic touch fallback (Android MotionEvent dispatch) for
+/// interacting with canvas apps or cross-origin iframes that ignore DOM clicks.
 class NativeInputChannel {
   static const MethodChannel _channel =
       MethodChannel('com.marv.browser/native_input');
@@ -16,6 +15,18 @@ class NativeInputChannel {
       return const {'phase2Ready': false};
     } catch (_) {
       return const {'phase2Ready': false};
+    }
+  }
+
+  Future<bool> dispatchTap(double physicalX, double physicalY) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('dispatchTap', {
+        'x': physicalX,
+        'y': physicalY,
+      });
+      return ok == true;
+    } catch (_) {
+      return false;
     }
   }
 }

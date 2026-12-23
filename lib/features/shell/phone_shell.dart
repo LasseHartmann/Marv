@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../ai/ui/agent_live_overlay.dart';
+import '../../ai/ui/ai_assistant_panel.dart';
 import '../../app/theme/marv_theme.dart';
 import '../../core/models/browser_models.dart';
 import '../../core/providers.dart';
@@ -13,11 +15,12 @@ import '../page_tools/find_in_page_bar.dart';
 import 'widgets/browser_viewport_area.dart';
 
 /// Dia-inspired Phone Shell (< 768dp):
-/// - Dynamic page-color top safe-area wash
-/// - Floating frosted glass bottom pill bar that collapses into a slim
-///   domain chip on scroll
-/// - Horizontal swipe on pill switches adjacent tabs with haptics
-/// - Vertical swipe up on pill opens the visual Tab Grid & Spaces switcher
+/// - Zero-overlap docked bottom pill tray on web pages so fixed bottom bars and
+///   non-scrollable web apps are never blocked
+/// - Adaptive page-matched tray color sampled from the website's bottom edge
+/// - Collapses into a slim ~28dp domain strip on scroll down OR manual swipe-down
+///   on the pill (works on non-scrollable apps too!)
+/// - Swipe left/right on pill switches tabs; swipe up opens Tab Grid
 /// - Interactive screen-edge back/forward gestures
 class PhoneShell extends ConsumerStatefulWidget {
   const PhoneShell({
@@ -29,6 +32,7 @@ class PhoneShell extends ConsumerStatefulWidget {
     required this.onOpenReadingList,
     required this.onOpenHistory,
     required this.onOpenDownloads,
+    required this.onOpenAiSettings,
   });
 
   final VoidCallback onOpenTabSwitcher;
@@ -38,6 +42,7 @@ class PhoneShell extends ConsumerStatefulWidget {
   final VoidCallback onOpenReadingList;
   final VoidCallback onOpenHistory;
   final VoidCallback onOpenDownloads;
+  final VoidCallback onOpenAiSettings;
 
   @override
   ConsumerState<PhoneShell> createState() => _PhoneShellState();
@@ -52,25 +57,79 @@ class _PhoneShellState extends ConsumerState<PhoneShell> {
   Widget build(BuildContext context) {
     final state = ref.watch(browserControllerProvider);
     final ctrl = ref.read(browserControllerProvider.notifier);
+    final ai = ref.watch(aiControllerProvider);
+    final aiCtrl = ref.read(aiControllerProvider.notifier);
+    final aiAvailable = ai.isAvailableForSpace(
+      isPrivateSpace: state.isPrivateSpaceActive,
+    );
     final palette = context.marv;
     final activeTab = state.activeTab;
+    final isWebPage = activeTab != null && !activeTab.isBlank;
 
     final pageColor = UrlUtils.parseHexColor(activeTab?.themeColorHex);
+    final sampledBottomColor =
+        UrlUtils.parseHexColor(activeTab?.bottomColorHex) ?? pageColor;
     final spaceAccent = state.isPrivateSpaceActive
         ? palette.privateAccent
         : state.activeSpace.accentColor;
+
     final topWash = palette.tintedFrame(
       pageColor,
       fallbackAccent: state.isPrivateSpaceActive ? palette.privateAccent : null,
       strength: 0.14,
     );
-    final pillColor = palette.tintedChrome(
-      pageColor,
-      fallbackAccent: state.isPrivateSpaceActive ? palette.privateAccent : null,
-      strength: 0.18,
-    );
-    final collapsed =
-        state.bottomPillCollapsed && activeTab != null && !activeTab.isBlank;
+
+    // Adaptive page-matched bottom tray (Safari/Dia style): blends seamlessly
+    // into light or dark web pages while keeping Private Space gently accented.
+    final Color bottomTrayBg;
+    if (state.isPrivateSpaceActive) {
+      bottomTrayBg = palette.tintedFrame(
+        sampledBottomColor,
+        fallbackAccent: palette.privateAccent,
+        strength: 0.22,
+      );
+    } else if (sampledBottomColor != null) {
+      bottomTrayBg = sampledBottomColor;
+    } else {
+      bottomTrayBg = palette.canvas;
+    }
+
+    final trayIsLight = bottomTrayBg.computeLuminance() > 0.45;
+    final trayInk =
+        trayIsLight ? const Color(0xFF171614) : const Color(0xFFF3F2EE);
+    final trayMutedInk =
+        trayIsLight ? const Color(0xFF5A564F) : const Color(0xFFA2A6B3);
+    final trayHairline = trayIsLight
+        ? const Color(0x18000000)
+        : const Color(0x22FFFFFF);
+
+    // Floating pill sits inside the adaptive tray with crisp elevated contrast
+    final Color pillBg;
+    if (isWebPage) {
+      pillBg = trayIsLight
+          ? Color.lerp(Colors.white, bottomTrayBg, 0.10)!
+          : Color.lerp(const Color(0xFF22252C), bottomTrayBg, 0.22)!;
+    } else {
+      pillBg = palette.tintedChrome(
+        pageColor,
+        fallbackAccent: state.isPrivateSpaceActive ? palette.privateAccent : null,
+        strength: 0.18,
+      );
+    }
+
+    final collapsed = state.bottomPillCollapsed && isWebPage;
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomSafe = MediaQuery.paddingOf(context).bottom;
+    final showWebTray = isWebPage &&
+        !state.omnibarOpen &&
+        !state.findInPageOpen &&
+        !(aiAvailable && ai.panelOpen) &&
+        keyboardInset < 60;
+    final showStartPagePill = !isWebPage &&
+        !state.omnibarOpen &&
+        !state.findInPageOpen &&
+        !(aiAvailable && ai.panelOpen) &&
+        keyboardInset < 60;
 
     return Scaffold(
       backgroundColor: palette.canvas,
@@ -80,50 +139,91 @@ class _PhoneShellState extends ConsumerState<PhoneShell> {
           Column(
             children: [
               // Dynamic page-tinted top safe area (seamless on blank Start Page)
-              if (activeTab != null && !activeTab.isBlank)
+              if (isWebPage)
                 AnimatedContainer(
                   duration: MarvMotion.tintTransition,
                   curve: MarvMotion.calmCurve,
                   height: MediaQuery.paddingOf(context).top,
                   color: topWash,
                 ),
+
+              // WebView Viewport — NEVER overlapped by the docked bottom tray!
               Expanded(
-                child: BrowserViewportArea(
-                  allowSplitView: false,
-                  onOpenBookmarks: widget.onOpenBookmarks,
-                  onOpenReadingList: widget.onOpenReadingList,
-                  onOpenHistory: widget.onOpenHistory,
-                  onOpenDownloads: widget.onOpenDownloads,
+                child: Stack(
+                  children: [
+                    BrowserViewportArea(
+                      allowSplitView: false,
+                      onOpenBookmarks: widget.onOpenBookmarks,
+                      onOpenReadingList: widget.onOpenReadingList,
+                      onOpenHistory: widget.onOpenHistory,
+                      onOpenDownloads: widget.onOpenDownloads,
+                    ),
+                    if (aiAvailable) const AgentLiveOverlay(),
+                  ],
                 ),
               ),
-            ],
-          ),
 
-          // Subtle bottom fade scrim so the floating pill stays crisp over any page
-          if (!state.omnibarOpen && !state.findInPageOpen && activeTab != null && !activeTab.isBlank)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: MediaQuery.paddingOf(context).bottom + (collapsed ? 52 : 96),
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        palette.canvas.withValues(alpha: 0.0),
-                        palette.canvas.withValues(alpha: collapsed ? 0.35 : 0.65),
-                      ],
+              // When typing inside a webpage input, resize cleanly above soft keyboard
+              if (isWebPage &&
+                  keyboardInset >= 60 &&
+                  !state.omnibarOpen &&
+                  !state.findInPageOpen &&
+                  !(aiAvailable && ai.panelOpen))
+                SizedBox(height: keyboardInset),
+
+              // Docked Adaptive Bottom Pill Tray (zero overlap with bottom site buttons!)
+              if (showWebTray)
+                _buildPillGestureWrapper(
+                  ctrl: ctrl,
+                  collapsed: collapsed,
+                  translateChild: false,
+                  child: AnimatedContainer(
+                    duration: MarvMotion.chromeCollapse,
+                    curve: MarvMotion.calmCurve,
+                    width: double.infinity,
+                    decoration: BoxDecoration(
+                      color: bottomTrayBg,
+                      border: Border(
+                        top: BorderSide(color: trayHairline, width: 0.6),
+                      ),
+                    ),
+                    padding: EdgeInsets.fromLTRB(
+                      12,
+                      collapsed ? 4 : 7,
+                      12,
+                      bottomSafe + (collapsed ? 4 : 8),
+                    ),
+                    child: Transform.translate(
+                      offset: Offset(_pillDragDx * 0.25, 0),
+                      child: _FloatingBottomPill(
+                        tab: activeTab,
+                        collapsed: collapsed,
+                        pillColor: pillBg,
+                        inkPrimary: isWebPage ? trayInk : palette.inkPrimary,
+                        inkSecondary:
+                            isWebPage ? trayMutedInk : palette.inkSecondary,
+                        hairline: isWebPage ? trayHairline : palette.hairline,
+                        accent: spaceAccent,
+                        tabCount: state.activeSpaceTabs.length,
+                        isPrivate: state.isPrivateSpaceActive,
+                        showAiButton: aiAvailable,
+                        isDockedTray: true,
+                        onTapAi: aiCtrl.openPanel,
+                        onExpand: () => ctrl.setBottomPillCollapsed(false),
+                        onTapAddress: () => ctrl.setOmnibarOpen(true),
+                        onTapShield: widget.onOpenSiteInfo,
+                        onTapReload: ctrl.reloadOrStop,
+                        onTapTabs: widget.onOpenTabSwitcher,
+                        onTapMenu: widget.onOpenQuickMenu,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ),
+            ],
+          ),
 
           // Left screen-edge interactive Back gesture
-          if (activeTab != null && !activeTab.isBlank && activeTab.canGoBack)
+          if (isWebPage && activeTab.canGoBack)
             Positioned(
               left: 0,
               top: 100,
@@ -150,7 +250,7 @@ class _PhoneShellState extends ConsumerState<PhoneShell> {
             ),
 
           // Right screen-edge interactive Forward gesture
-          if (activeTab != null && !activeTab.isBlank && activeTab.canGoForward)
+          if (isWebPage && activeTab.canGoForward)
             Positioned(
               right: 0,
               top: 100,
@@ -216,59 +316,73 @@ class _PhoneShellState extends ConsumerState<PhoneShell> {
             Positioned(
               left: 14,
               right: 14,
-              bottom: MediaQuery.viewInsetsOf(context).bottom + 14,
+              bottom: keyboardInset + 14,
               child: const FindInPageBar(),
             ),
 
-          // Floating Dia Bottom Pill Bar
-          if (!state.omnibarOpen && !state.findInPageOpen)
+          // Inline "Ask Marv" chip when text is highlighted on a page
+          if (aiAvailable &&
+              !ai.panelOpen &&
+              !state.omnibarOpen &&
+              state.activeSelectionText.isNotEmpty)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: bottomSafe + (collapsed ? 48 : 84),
+              child: Center(
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: palette.accent,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                  onPressed: () {
+                    aiCtrl.sendPrompt(
+                      prompt: 'Explain or summarize this highlighted selection.',
+                      selectionExcerpt: state.activeSelectionText,
+                    );
+                  },
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                  label: const Text('Ask Marv about selection'),
+                ),
+              ),
+            ),
+
+          // Floating Pill on Blank Start Page (flows seamlessly over Space backdrop)
+          if (showStartPagePill)
             Positioned(
               left: 14,
               right: 14,
-              bottom: MediaQuery.paddingOf(context).bottom + 10,
-              child: Center(
-                child: GestureDetector(
-                  onHorizontalDragUpdate: (d) {
-                    setState(() {
-                      _pillDragDx = (_pillDragDx + d.delta.dx).clamp(-56, 56);
-                    });
-                  },
-                  onHorizontalDragEnd: (details) {
-                    final v = details.primaryVelocity ?? 0;
-                    if (_pillDragDx < -28 || v < -320) {
-                      HapticFeedback.selectionClick();
-                      ctrl.switchAdjacentTab(1);
-                    } else if (_pillDragDx > 28 || v > 320) {
-                      HapticFeedback.selectionClick();
-                      ctrl.switchAdjacentTab(-1);
-                    }
-                    setState(() => _pillDragDx = 0);
-                  },
-                  onHorizontalDragCancel: () =>
-                      setState(() => _pillDragDx = 0),
-                  onVerticalDragEnd: (details) {
-                    if ((details.primaryVelocity ?? 0) < -260) {
-                      HapticFeedback.lightImpact();
-                      widget.onOpenTabSwitcher();
-                    }
-                  },
-                  child: Transform.translate(
-                    offset: Offset(_pillDragDx * 0.25, 0),
-                    child: _FloatingBottomPill(
-                      tab: activeTab,
-                      collapsed: collapsed,
-                      pillColor: pillColor,
-                      accent: spaceAccent,
-                      tabCount: state.activeSpaceTabs.length,
-                      isPrivate: state.isPrivateSpaceActive,
-                      onExpand: () => ctrl.setBottomPillCollapsed(false),
-                      onTapAddress: () => ctrl.setOmnibarOpen(true),
-                      onTapShield: widget.onOpenSiteInfo,
-                      onTapReload: ctrl.reloadOrStop,
-                      onTapTabs: widget.onOpenTabSwitcher,
-                      onTapMenu: widget.onOpenQuickMenu,
-                    ),
-                  ),
+              bottom: bottomSafe + 10,
+              child: _buildPillGestureWrapper(
+                ctrl: ctrl,
+                collapsed: false,
+                allowSwipeDownCollapse: false,
+                child: _FloatingBottomPill(
+                  tab: activeTab,
+                  collapsed: false,
+                  pillColor: pillBg,
+                  inkPrimary: palette.inkPrimary,
+                  inkSecondary: palette.inkSecondary,
+                  hairline: palette.hairline,
+                  accent: spaceAccent,
+                  tabCount: state.activeSpaceTabs.length,
+                  isPrivate: state.isPrivateSpaceActive,
+                  showAiButton: aiAvailable,
+                  isDockedTray: false,
+                  onTapAi: aiCtrl.openPanel,
+                  onExpand: () => ctrl.setBottomPillCollapsed(false),
+                  onTapAddress: () => ctrl.setOmnibarOpen(true),
+                  onTapShield: widget.onOpenSiteInfo,
+                  onTapReload: ctrl.reloadOrStop,
+                  onTapTabs: widget.onOpenTabSwitcher,
+                  onTapMenu: widget.onOpenQuickMenu,
                 ),
               ),
             ),
@@ -279,8 +393,84 @@ class _PhoneShellState extends ConsumerState<PhoneShell> {
               tab: activeTab,
               onClose: () => ctrl.setOmnibarOpen(false),
             ),
+
+          // 3-Detent Draggable Phone AI Sheet (allows watching the live page above!)
+          if (aiAvailable && ai.panelOpen)
+            Positioned.fill(
+              child: DraggableScrollableSheet(
+                initialChildSize: ai.isStreaming ? 0.38 : 0.62,
+                minChildSize: 0.28,
+                maxChildSize: 0.93,
+                snap: true,
+                snapSizes: const [0.36, 0.62, 0.93],
+                builder: (context, sheetScrollController) => AiAssistantPanel(
+                  isPhoneSheet: true,
+                  scrollController: sheetScrollController,
+                  onOpenAiSettings: widget.onOpenAiSettings,
+                  dragHandle: Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(top: 10, bottom: 2),
+                      decoration: BoxDecoration(
+                        color: palette.hairline,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
+    );
+  }
+
+  Widget _buildPillGestureWrapper({
+    required dynamic ctrl,
+    required bool collapsed,
+    required Widget child,
+    bool allowSwipeDownCollapse = true,
+    bool translateChild = true,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onHorizontalDragUpdate: (d) {
+        setState(() {
+          _pillDragDx = (_pillDragDx + d.delta.dx).clamp(-56, 56);
+        });
+      },
+      onHorizontalDragEnd: (details) {
+        final v = details.primaryVelocity ?? 0;
+        if (_pillDragDx < -28 || v < -320) {
+          HapticFeedback.selectionClick();
+          ctrl.switchAdjacentTab(1);
+        } else if (_pillDragDx > 28 || v > 320) {
+          HapticFeedback.selectionClick();
+          ctrl.switchAdjacentTab(-1);
+        }
+        setState(() => _pillDragDx = 0);
+      },
+      onHorizontalDragCancel: () => setState(() => _pillDragDx = 0),
+      onVerticalDragEnd: (details) {
+        final v = details.primaryVelocity ?? 0;
+        if (collapsed && v < -140) {
+          HapticFeedback.selectionClick();
+          ctrl.setBottomPillCollapsed(false);
+        } else if (!collapsed && v < -240) {
+          HapticFeedback.lightImpact();
+          widget.onOpenTabSwitcher();
+        } else if (!collapsed && allowSwipeDownCollapse && v > 200) {
+          HapticFeedback.selectionClick();
+          ctrl.setBottomPillCollapsed(true);
+        }
+      },
+      child: translateChild
+          ? Transform.translate(
+              offset: Offset(_pillDragDx * 0.25, 0),
+              child: child,
+            )
+          : child,
     );
   }
 }
@@ -290,9 +480,15 @@ class _FloatingBottomPill extends StatelessWidget {
     required this.tab,
     required this.collapsed,
     required this.pillColor,
+    required this.inkPrimary,
+    required this.inkSecondary,
+    required this.hairline,
     required this.accent,
     required this.tabCount,
     required this.isPrivate,
+    required this.isDockedTray,
+    this.showAiButton = false,
+    this.onTapAi,
     required this.onExpand,
     required this.onTapAddress,
     required this.onTapShield,
@@ -304,9 +500,15 @@ class _FloatingBottomPill extends StatelessWidget {
   final BrowserTab? tab;
   final bool collapsed;
   final Color pillColor;
+  final Color inkPrimary;
+  final Color inkSecondary;
+  final Color hairline;
   final Color accent;
   final int tabCount;
   final bool isPrivate;
+  final bool isDockedTray;
+  final bool showAiButton;
+  final VoidCallback? onTapAi;
   final VoidCallback onExpand;
   final VoidCallback onTapAddress;
   final VoidCallback onTapShield;
@@ -321,206 +523,212 @@ class _FloatingBottomPill extends StatelessWidget {
         ? 'Search or enter URL'
         : UrlUtils.displayDomain(tab!.url);
 
+    // Slim docked domain strip (~26dp) when scrolled down or manually tucked
     if (collapsed) {
       return GestureDetector(
+        key: const ValueKey('collapsed_domain_strip'),
+        behavior: HitTestBehavior.opaque,
         onTap: onExpand,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(999),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-            child: AnimatedContainer(
-              duration: MarvMotion.chromeCollapse,
-              curve: MarvMotion.calmCurve,
-              height: 32,
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              decoration: BoxDecoration(
-                color: pillColor.withValues(alpha: 0.94),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: palette.hairline.withValues(alpha: 0.85),
-                  width: 0.8,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: palette.isDark ? 0.32 : 0.10),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
+        child: SizedBox(
+          height: 26,
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isPrivate) ...[
+                  Icon(Icons.shield_outlined, size: 12, color: accent),
+                  const SizedBox(width: 5),
+                ] else if (tab != null && !tab!.isSecure) ...[
+                  Icon(
+                    Icons.warning_amber_rounded,
+                    size: 12,
+                    color: palette.dangerRed,
                   ),
+                  const SizedBox(width: 4),
                 ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (isPrivate) ...[
-                    Icon(Icons.shield_outlined, size: 12, color: accent),
-                    const SizedBox(width: 5),
-                  ],
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 190),
-                    child: Text(
-                      domain,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: palette.inkSecondary,
-                      ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 230),
+                  child: Text(
+                    domain,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: inkSecondary,
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
       );
     }
 
+    final pillBody = AnimatedContainer(
+      key: const ValueKey('expanded_bottom_pill'),
+      duration: MarvMotion.tintTransition,
+      curve: MarvMotion.calmCurve,
+      height: 50,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        color: pillColor,
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(
+          color: isPrivate
+              ? palette.privateAccent.withValues(alpha: 0.45)
+              : hairline,
+          width: 0.9,
+        ),
+        boxShadow: isDockedTray
+            ? [
+                BoxShadow(
+                  color: Colors.black.withValues(
+                    alpha: pillColor.computeLuminance() > 0.45 ? 0.06 : 0.22,
+                  ),
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ]
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(
+                    alpha: palette.isDark ? 0.36 : 0.10,
+                  ),
+                  blurRadius: 22,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+      ),
+      child: Row(
+        children: [
+          // Shield / SSL info trigger
+          IconButton(
+            tooltip: 'Site info & Shield',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              tab == null || tab!.isBlank
+                  ? (isPrivate ? Icons.shield_outlined : Icons.search_rounded)
+                  : (tab!.isSecure
+                      ? Icons.verified_user_outlined
+                      : Icons.warning_amber_rounded),
+              size: 19,
+              color: tab == null || tab!.isBlank
+                  ? accent
+                  : (tab!.isSecure ? palette.shieldGreen : palette.dangerRed),
+            ),
+            onPressed: tab == null || tab!.isBlank ? onTapAddress : onTapShield,
+          ),
+
+          // Address / Domain tap target
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onTapAddress,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    domain,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w500,
+                      color: tab == null || tab!.isBlank
+                          ? inkSecondary
+                          : inkPrimary,
+                    ),
+                  ),
+                  if (tab != null && !tab!.isBlank && tab!.blockedCount > 0)
+                    Text(
+                      '${tab!.blockedCount} blocked',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: inkSecondary,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+
+          // Reload / Stop button when viewing a web page
+          if (tab != null && !tab!.isBlank)
+            IconButton(
+              tooltip: tab!.isLoading ? 'Stop' : 'Reload',
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                tab!.isLoading ? Icons.close_rounded : Icons.refresh_rounded,
+                size: 19,
+                color: inkSecondary,
+              ),
+              onPressed: onTapReload,
+            ),
+
+          // Subtle Marv AI sparkle trigger (hidden until an API key is added)
+          if (showAiButton && onTapAi != null)
+            IconButton(
+              tooltip: 'Marv AI',
+              visualDensity: VisualDensity.compact,
+              icon: Icon(
+                Icons.auto_awesome_rounded,
+                size: 19,
+                color: accent,
+              ),
+              onPressed: onTapAi,
+            ),
+
+          // Tab Counter Pill
+          GestureDetector(
+            onTap: onTapTabs,
+            child: Container(
+              width: 28,
+              height: 28,
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(
+                  color: isPrivate ? accent : inkSecondary,
+                  width: 1.5,
+                ),
+              ),
+              child: Text(
+                tabCount > 99 ? '∞' : '$tabCount',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: isPrivate ? accent : inkPrimary,
+                ),
+              ),
+            ),
+          ),
+
+          // Overflow quick menu
+          IconButton(
+            tooltip: 'More',
+            visualDensity: VisualDensity.compact,
+            icon: Icon(
+              Icons.more_horiz_rounded,
+              size: 21,
+              color: inkSecondary,
+            ),
+            onPressed: onTapMenu,
+          ),
+        ],
+      ),
+    );
+
+    if (isDockedTray) return pillBody;
+
     return ClipRRect(
-      borderRadius: BorderRadius.circular(28),
+      borderRadius: BorderRadius.circular(26),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: AnimatedContainer(
-          duration: MarvMotion.tintTransition,
-          curve: MarvMotion.calmCurve,
-          height: 54,
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          decoration: BoxDecoration(
-            color: pillColor,
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(
-              color: isPrivate
-                  ? palette.privateAccent.withValues(alpha: 0.45)
-                  : palette.hairline,
-              width: 0.9,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(
-                  alpha: palette.isDark ? 0.36 : 0.10,
-                ),
-                blurRadius: 22,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: Row(
-            children: [
-              // Shield / SSL info trigger
-              IconButton(
-                tooltip: 'Site info & Shield',
-                visualDensity: VisualDensity.compact,
-                icon: Icon(
-                  tab == null || tab!.isBlank
-                      ? (isPrivate
-                          ? Icons.shield_outlined
-                          : Icons.search_rounded)
-                      : (tab!.isSecure
-                          ? Icons.verified_user_outlined
-                          : Icons.warning_amber_rounded),
-                  size: 19,
-                  color: tab == null || tab!.isBlank
-                      ? accent
-                      : (tab!.isSecure
-                          ? palette.shieldGreen
-                          : palette.dangerRed),
-                ),
-                onPressed: tab == null || tab!.isBlank
-                    ? onTapAddress
-                    : onTapShield,
-              ),
-
-              // Address / Domain tap target
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onTapAddress,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        domain,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w500,
-                          color: tab == null || tab!.isBlank
-                              ? palette.inkMuted
-                              : palette.inkPrimary,
-                        ),
-                      ),
-                      if (tab != null &&
-                          !tab!.isBlank &&
-                          tab!.blockedCount > 0)
-                        Text(
-                          '${tab!.blockedCount} blocked',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: palette.inkMuted,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-
-              // Reload / Stop button when viewing a web page
-              if (tab != null && !tab!.isBlank)
-                IconButton(
-                  tooltip: tab!.isLoading ? 'Stop' : 'Reload',
-                  visualDensity: VisualDensity.compact,
-                  icon: Icon(
-                    tab!.isLoading
-                        ? Icons.close_rounded
-                        : Icons.refresh_rounded,
-                    size: 19,
-                    color: palette.inkSecondary,
-                  ),
-                  onPressed: onTapReload,
-                ),
-
-              // Tab Counter Pill
-              GestureDetector(
-                onTap: onTapTabs,
-                child: Container(
-                  width: 30,
-                  height: 30,
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(
-                      color: isPrivate ? accent : palette.inkSecondary,
-                      width: 1.5,
-                    ),
-                  ),
-                  child: Text(
-                    tabCount > 99 ? '∞' : '$tabCount',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: isPrivate ? accent : palette.inkPrimary,
-                    ),
-                  ),
-                ),
-              ),
-
-              // Overflow quick menu
-              IconButton(
-                tooltip: 'More',
-                visualDensity: VisualDensity.compact,
-                icon: Icon(
-                  Icons.more_horiz_rounded,
-                  size: 21,
-                  color: palette.inkSecondary,
-                ),
-                onPressed: onTapMenu,
-              ),
-            ],
-          ),
-        ),
+        child: pillBody,
       ),
     );
   }

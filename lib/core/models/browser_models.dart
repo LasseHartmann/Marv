@@ -86,6 +86,7 @@ class BrowserTab {
     this.title = 'New Tab',
     this.faviconUrl,
     this.themeColorHex,
+    this.bottomColorHex,
     this.snapshotPath,
     this.scrollX = 0,
     this.scrollY = 0,
@@ -111,6 +112,7 @@ class BrowserTab {
   final String title;
   final String? faviconUrl;
   final String? themeColorHex;
+  final String? bottomColorHex;
   final String? snapshotPath;
   final int scrollX;
   final int scrollY;
@@ -139,6 +141,8 @@ class BrowserTab {
     bool clearFavicon = false,
     String? themeColorHex,
     bool clearThemeColor = false,
+    String? bottomColorHex,
+    bool clearBottomColor = false,
     String? snapshotPath,
     int? scrollX,
     int? scrollY,
@@ -163,6 +167,8 @@ class BrowserTab {
       title: title ?? this.title,
       faviconUrl: clearFavicon ? null : (faviconUrl ?? this.faviconUrl),
       themeColorHex: clearThemeColor ? null : (themeColorHex ?? this.themeColorHex),
+      bottomColorHex:
+          clearBottomColor ? null : (bottomColorHex ?? this.bottomColorHex),
       snapshotPath: snapshotPath ?? this.snapshotPath,
       scrollX: scrollX ?? this.scrollX,
       scrollY: scrollY ?? this.scrollY,

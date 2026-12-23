@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../ai/ui/ai_settings_screen.dart';
 import '../../app/theme/marv_theme.dart';
 import '../../core/database/marv_database.dart';
 import '../../core/providers.dart';
@@ -91,6 +92,15 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
     );
   }
 
+  void _openAiSettings() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const AiSettingsSheet(),
+    );
+  }
+
   void _openPhoneQuickMenu() {
     showModalBottomSheet<void>(
       context: context,
@@ -172,6 +182,11 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
       canPop: false,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
+        final aiState = ref.read(aiControllerProvider);
+        if (aiState.panelOpen) {
+          ref.read(aiControllerProvider.notifier).closePanel();
+          return;
+        }
         if (state.omnibarOpen) {
           ctrl.setOmnibarOpen(false);
           return;
@@ -199,6 +214,7 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
               onOpenDownloads: _openDownloads,
               onOpenSettings: _openSettings,
               onCreateSpace: () => showSpaceEditorDialog(context, ref),
+              onOpenAiSettings: _openAiSettings,
             )
           else
             PhoneShell(
@@ -209,6 +225,7 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
               onOpenReadingList: () => _openLibrary(1),
               onOpenHistory: () => _openLibrary(2),
               onOpenDownloads: _openDownloads,
+              onOpenAiSettings: _openAiSettings,
             ),
 
           // Private Space Biometric Lock / App-Switcher Privacy Curtain

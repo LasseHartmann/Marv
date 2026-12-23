@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../ai/ui/agent_live_overlay.dart';
+import '../../ai/ui/ai_assistant_panel.dart';
 import '../../app/theme/marv_theme.dart';
 import '../../core/database/marv_database.dart';
 import '../../core/models/browser_models.dart';
@@ -30,6 +32,7 @@ class TabletShell extends ConsumerStatefulWidget {
     required this.onOpenDownloads,
     required this.onOpenSettings,
     required this.onCreateSpace,
+    required this.onOpenAiSettings,
   });
 
   final VoidCallback onOpenTabSwitcher;
@@ -40,6 +43,7 @@ class TabletShell extends ConsumerStatefulWidget {
   final VoidCallback onOpenDownloads;
   final VoidCallback onOpenSettings;
   final VoidCallback onCreateSpace;
+  final VoidCallback onOpenAiSettings;
 
   @override
   ConsumerState<TabletShell> createState() => _TabletShellState();
@@ -86,6 +90,11 @@ class _TabletShellState extends ConsumerState<TabletShell> {
   Widget build(BuildContext context) {
     final state = ref.watch(browserControllerProvider);
     final ctrl = ref.read(browserControllerProvider.notifier);
+    final ai = ref.watch(aiControllerProvider);
+    final aiCtrl = ref.read(aiControllerProvider.notifier);
+    final aiAvailable = ai.isAvailableForSpace(
+      isPrivateSpace: state.isPrivateSpaceActive,
+    );
     final downloads = ref.watch(downloadControllerProvider);
     final palette = context.marv;
 
@@ -111,6 +120,12 @@ class _TabletShellState extends ConsumerState<TabletShell> {
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () {
+          if (aiAvailable) aiCtrl.togglePanel();
+        },
+        const SingleActivator(LogicalKeyboardKey.keyE, control: true): () {
+          if (aiAvailable) aiCtrl.togglePanel();
+        },
         const SingleActivator(LogicalKeyboardKey.keyL, meta: true): () =>
             _urlFocus.requestFocus(),
         const SingleActivator(LogicalKeyboardKey.keyL, control: true): () =>
@@ -512,6 +527,19 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                               }
                             },
                           ),
+                        if (aiAvailable)
+                          IconButton(
+                            tooltip: 'Marv AI (⌘E)',
+                            visualDensity: VisualDensity.compact,
+                            icon: Icon(
+                              Icons.auto_awesome_rounded,
+                              size: 19,
+                              color: ai.panelOpen
+                                  ? spaceAccent
+                                  : palette.inkSecondary,
+                            ),
+                            onPressed: aiCtrl.togglePanel,
+                          ),
                         IconButton(
                           tooltip: 'Settings',
                           visualDensity: VisualDensity.compact,
@@ -569,6 +597,25 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                             onOpenHistory: widget.onOpenHistory,
                             onOpenDownloads: widget.onOpenDownloads,
                           ),
+                          if (aiAvailable) const AgentLiveOverlay(),
+                          if (aiAvailable &&
+                              state.activeSelectionText.isNotEmpty)
+                            Positioned(
+                              right: 16,
+                              bottom: 16,
+                              child: FilledButton.icon(
+                                onPressed: () => aiCtrl.sendPrompt(
+                                  prompt:
+                                      'Explain or summarize this highlighted selection.',
+                                  selectionExcerpt: state.activeSelectionText,
+                                ),
+                                icon: const Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 16,
+                                ),
+                                label: const Text('Ask Marv'),
+                              ),
+                            ),
                           if (state.findInPageOpen)
                             const Positioned(
                               top: 12,
@@ -580,12 +627,18 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                       ),
                     ),
 
-                    // Reserved Phase 2 Right-Hand AI Side Panel Slot
+                    // Dia-style Right-Hand AI Side Panel (active once BYOK key is configured)
                     AnimatedContainer(
                       duration: MarvMotion.panelSlide,
                       curve: MarvMotion.calmCurve,
-                      width: state.aiPanelOpen ? 360 : 0,
-                      child: const SizedBox.shrink(),
+                      width: aiAvailable && ai.panelOpen ? 380 : 0,
+                      clipBehavior: Clip.hardEdge,
+                      decoration: const BoxDecoration(),
+                      child: aiAvailable && ai.panelOpen
+                          ? AiAssistantPanel(
+                              onOpenAiSettings: widget.onOpenAiSettings,
+                            )
+                          : const SizedBox.shrink(),
                     ),
                   ],
                 ),

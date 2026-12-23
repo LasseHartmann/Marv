@@ -42,7 +42,6 @@
       }
     }
 
-    // Fallback: sample top header/nav/body background
     const candidates = [
       document.querySelector('header'),
       document.querySelector('nav'),
@@ -56,6 +55,42 @@
       if (hex) return hex;
     }
     return null;
+  };
+
+  const findOpaqueBackground = (startEl) => {
+    let el = startEl;
+    let depth = 0;
+    while (el && depth < 14) {
+      if (el.nodeType === 1) {
+        const bg = getComputedStyle(el).backgroundColor;
+        const hex = parseRgbToHex(bg);
+        if (hex) return hex;
+      }
+      el = el.parentElement;
+      depth++;
+    }
+    return null;
+  };
+
+  const extractBottomColor = () => {
+    try {
+      const vw = window.innerWidth || 0;
+      const vh = window.innerHeight || 0;
+      if (vw > 0 && vh > 0) {
+        const sampleXs = [vw * 0.5, vw * 0.22, vw * 0.78];
+        for (const x of sampleXs) {
+          const hit = document.elementFromPoint(x, Math.max(0, vh - 6));
+          const hex = findOpaqueBackground(hit);
+          if (hex) return hex;
+        }
+      }
+    } catch (_) {}
+
+    const bodyHex = findOpaqueBackground(document.body);
+    if (bodyHex) return bodyHex;
+    const htmlHex = findOpaqueBackground(document.documentElement);
+    if (htmlHex) return htmlHex;
+    return extractThemeColor();
   };
 
   const extractFavicon = () => {
@@ -77,12 +112,72 @@
     }
   };
 
+  const extractReadableText = (maxChars = 16000) => {
+    try {
+      const mainCandidate =
+        document.querySelector('article') ||
+        document.querySelector('main') ||
+        document.querySelector('[role="main"]');
+      const source =
+        mainCandidate && (mainCandidate.innerText || '').trim().length > 260
+          ? mainCandidate
+          : document.body;
+      if (!source) return '';
+      const clone = source.cloneNode(true);
+      clone
+        .querySelectorAll(
+          'script, style, noscript, svg, iframe, [aria-hidden="true"], nav, footer'
+        )
+        .forEach((n) => n.remove());
+      return (clone.innerText || clone.textContent || '')
+        .replace(/\n{3,}/g, '\n\n')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim()
+        .slice(0, maxChars);
+    } catch (_) {
+      return (document.body?.innerText || '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, maxChars);
+    }
+  };
+
+  const showClickRipple = (x, y) => {
+    try {
+      const ring = document.createElement('div');
+      ring.style.cssText = `
+        position: fixed;
+        left: ${x - 18}px;
+        top: ${y - 18}px;
+        width: 36px;
+        height: 36px;
+        border-radius: 999px;
+        border: 3px solid #4F6BFF;
+        background: rgba(79, 107, 255, 0.22);
+        pointer-events: none;
+        z-index: 2147483647;
+        transform: scale(0.5);
+        opacity: 1;
+        transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 340ms ease-out;
+      `;
+      document.documentElement.appendChild(ring);
+      requestAnimationFrame(() => {
+        ring.style.transform = 'scale(1.45)';
+        ring.style.opacity = '0';
+      });
+      setTimeout(() => ring.remove(), 380);
+    } catch (_) {}
+  };
+
   let lastEmittedTheme = null;
+  let lastEmittedBottom = null;
   const emitPageSignals = () => {
     const themeColor = extractThemeColor();
-    if (themeColor !== lastEmittedTheme) {
+    const bottomColor = extractBottomColor();
+    if (themeColor !== lastEmittedTheme || bottomColor !== lastEmittedBottom) {
       lastEmittedTheme = themeColor;
-      post('themeColor', { hex: themeColor });
+      lastEmittedBottom = bottomColor;
+      post('themeColor', { hex: themeColor, bottomHex: bottomColor });
     }
     post('metadata', {
       title: document.title || '',
@@ -116,7 +211,7 @@
     { passive: true }
   );
 
-  // Selection change reporting (useful for quick actions & Phase 2 AI)
+  // Selection change reporting (powers instant "Ask Marv" selection pill)
   let selTimer = null;
   document.addEventListener('selectionchange', () => {
     clearTimeout(selTimer);
@@ -142,7 +237,6 @@
     } catch (_) {}
   }
 
-  // Phase 1 + Phase 2 Vision & Controllability Bridge API
   let elementRegistry = new Map();
 
   window.__marvBridge = {
@@ -168,7 +262,6 @@
         document.querySelector('meta[name="description"]')?.getAttribute('content') ||
         document.querySelector('meta[property="og:description"]')?.getAttribute('content') ||
         '';
-      const rawText = (document.body?.innerText || '').replace(/\s+/g, ' ').trim();
       return {
         url: location.href,
         title: document.title || '',
@@ -177,21 +270,45 @@
         faviconUrl: extractFavicon(),
         themeColorHex: extractThemeColor(),
         selection: (window.getSelection()?.toString() || '').trim(),
-        textExcerpt: rawText.slice(0, maxChars),
+        textExcerpt: extractReadableText(maxChars),
       };
     },
 
-    /**
-     * Phase 2 Vision / Set-of-Mark Seam:
-     * Indexes visible, non-occluded interactive elements with CSS & screenshot pixel bounds.
-     */
-    getInteractiveElements(maxElements = 120) {
+    detectPageGuards() {
+      const iframes = Array.from(document.querySelectorAll('iframe'));
+      const hasCaptchaIframe = iframes.some((f) => {
+        const src = (f.src || '').toLowerCase();
+        return (
+          src.includes('recaptcha') ||
+          src.includes('hcaptcha') ||
+          src.includes('challenges.cloudflare.com') ||
+          src.includes('turnstile')
+        );
+      });
+      const bodyText = (document.body?.innerText || '').toLowerCase().slice(0, 3000);
+      const hasCaptchaText =
+        bodyText.includes('verify you are human') ||
+        bodyText.includes('i am not a robot') ||
+        bodyText.includes('security check to access');
+      const visiblePassword = Array.from(
+        document.querySelectorAll('input[type="password"]')
+      ).some((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 10 && r.height > 10;
+      });
+      return {
+        hasCaptcha: hasCaptchaIframe || hasCaptchaText,
+        hasVisiblePasswordField: visiblePassword,
+      };
+    },
+
+    getInteractiveElements(maxElements = 90) {
       elementRegistry = new Map();
       const dpr = window.devicePixelRatio || 1;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const selector =
-        'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [role="tab"], [contenteditable="true"]';
+        'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [role="combobox"], [role="checkbox"], [role="tab"], [contenteditable="true"]';
 
       const nodes = [];
       const collect = (root) => {
@@ -209,11 +326,15 @@
       for (const el of nodes) {
         if (results.length >= maxElements) break;
         const rect = el.getBoundingClientRect();
-        if (rect.width < 4 || rect.height < 4) continue;
+        if (rect.width < 6 || rect.height < 6) continue;
         if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) continue;
 
         const style = getComputedStyle(el);
-        if (style.visibility === 'hidden' || style.display === 'none' || parseFloat(style.opacity) === 0) {
+        if (
+          style.visibility === 'hidden' ||
+          style.display === 'none' ||
+          parseFloat(style.opacity) === 0
+        ) {
           continue;
         }
 
@@ -224,23 +345,48 @@
           continue;
         }
 
+        const inputType = (el.getAttribute('type') || '').toLowerCase();
+        const autocomplete = (el.getAttribute('autocomplete') || '').toLowerCase();
+        const nameAttr = (el.getAttribute('name') || '').toLowerCase();
+        const isSensitive =
+          inputType === 'password' ||
+          autocomplete.includes('password') ||
+          autocomplete.includes('cc-') ||
+          nameAttr.includes('card') ||
+          nameAttr.includes('cvv') ||
+          nameAttr.includes('cvc');
+
+        let options = null;
+        if (el.tagName.toLowerCase() === 'select' && el.options) {
+          options = Array.from(el.options)
+            .slice(0, 20)
+            .map((o) => o.text.trim())
+            .filter(Boolean);
+        }
+
         const id = nextId++;
         elementRegistry.set(id, el);
         results.push({
           id,
           tag: el.tagName.toLowerCase(),
-          role: el.getAttribute('role') || el.type || el.tagName.toLowerCase(),
+          role: el.getAttribute('role') || inputType || el.tagName.toLowerCase(),
+          inputType,
+          isSensitive,
+          value: isSensitive
+            ? '***'
+            : ('value' in el && el.value ? String(el.value).slice(0, 80) : ''),
+          options,
           label: (
             el.getAttribute('aria-label') ||
             el.getAttribute('placeholder') ||
             el.innerText ||
-            el.value ||
             el.getAttribute('title') ||
+            el.getAttribute('alt') ||
             ''
           )
             .replace(/\s+/g, ' ')
             .trim()
-            .slice(0, 140),
+            .slice(0, 120),
           href: el.href || null,
           cssRect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
           pixelRect: {
@@ -254,14 +400,11 @@
       return { metrics: this.getViewportMetrics(), elements: results };
     },
 
-    /**
-     * Phase 2 Human-like Page Controllability Seam:
-     * Executes pointer/input/scroll actions safely on modern SPA frameworks.
-     */
     performAction(action) {
       if (!action || !action.kind) return { ok: false, error: 'Missing action kind' };
 
       const dispatchClickAt = (x, y) => {
+        showClickRipple(x, y);
         const target = document.elementFromPoint(x, y);
         if (!target) return { ok: false, error: 'No element at coordinates' };
         const opts = { bubbles: true, cancelable: true, clientX: x, clientY: y, view: window };
@@ -271,7 +414,11 @@
         target.dispatchEvent(new PointerEvent('pointerup', opts));
         target.dispatchEvent(new MouseEvent('mouseup', opts));
         target.click?.();
-        return { ok: true, tag: target.tagName.toLowerCase() };
+        return {
+          ok: true,
+          tag: target.tagName.toLowerCase(),
+          text: (target.innerText || target.getAttribute?.('aria-label') || '').trim().slice(0, 80),
+        };
       };
 
       if (action.kind === 'clickAt') {
@@ -280,7 +427,7 @@
 
       if (action.kind === 'clickElement') {
         const el = elementRegistry.get(action.elementId);
-        if (!el) return { ok: false, error: 'Element not found in registry' };
+        if (!el) return { ok: false, error: 'Element not found in current observation. Call observe_page first.' };
         el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
         const rect = el.getBoundingClientRect();
         return dispatchClickAt(rect.left + rect.width / 2, rect.top + rect.height / 2);
@@ -289,30 +436,90 @@
       if (action.kind === 'typeText') {
         const el = action.elementId ? elementRegistry.get(action.elementId) : document.activeElement;
         if (!el) return { ok: false, error: 'No target input element' };
+        el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+        const rect = el.getBoundingClientRect();
+        showClickRipple(rect.left + rect.width / 2, rect.top + rect.height / 2);
         el.focus();
-        const value = String(action.text ?? '');
+
+        const incoming = String(action.text ?? '');
+        const clearFirst = action.clearFirst !== false;
         if ('value' in el) {
+          const nextValue = clearFirst ? incoming : `${el.value || ''}${incoming}`;
           const proto = el.tagName === 'TEXTAREA'
             ? window.HTMLTextAreaElement.prototype
             : window.HTMLInputElement.prototype;
           const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
           if (setter) {
-            setter.call(el, value);
+            setter.call(el, nextValue);
           } else {
-            el.value = value;
+            el.value = nextValue;
           }
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
         } else if (el.isContentEditable) {
-          el.textContent = value;
+          el.textContent = clearFirst ? incoming : `${el.textContent || ''}${incoming}`;
           el.dispatchEvent(new Event('input', { bubbles: true }));
         }
         if (action.submit) {
-          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-          el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+          el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+          el.dispatchEvent(new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
+          el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true }));
           el.form?.requestSubmit?.();
         }
         return { ok: true };
+      }
+
+      if (action.kind === 'selectOption') {
+        const el = elementRegistry.get(action.elementId);
+        if (!el || el.tagName.toLowerCase() !== 'select') {
+          return { ok: false, error: 'Target is not a <select> element' };
+        }
+        const needle = String(action.valueOrLabel || '').toLowerCase();
+        const opt = Array.from(el.options).find(
+          (o) =>
+            o.value.toLowerCase() === needle ||
+            o.text.trim().toLowerCase() === needle ||
+            o.text.trim().toLowerCase().includes(needle)
+        );
+        if (!opt) return { ok: false, error: `Option "${action.valueOrLabel}" not found` };
+        el.value = opt.value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return { ok: true, selected: opt.text.trim() };
+      }
+
+      if (action.kind === 'pressKey') {
+        const target = document.activeElement || document.body;
+        const key = String(action.key || 'Enter');
+        target.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true }));
+        target.dispatchEvent(new KeyboardEvent('keyup', { key, code: key, bubbles: true }));
+        if (key === 'Enter' && target.form) {
+          target.form.requestSubmit?.();
+        }
+        return { ok: true, key };
+      }
+
+      if (action.kind === 'scrollDirection') {
+        const vh = window.innerHeight || 700;
+        const amount = action.amount ? Number(action.amount) : Math.round(vh * 0.72);
+        const dir = String(action.direction || 'down').toLowerCase();
+        if (action.elementId) {
+          const el = elementRegistry.get(action.elementId);
+          if (el) {
+            el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            return { ok: true, scrollY: window.scrollY };
+          }
+        }
+        if (dir === 'top') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else if (dir === 'bottom') {
+          window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+        } else if (dir === 'up') {
+          window.scrollBy({ top: -amount, behavior: 'smooth' });
+        } else {
+          window.scrollBy({ top: amount, behavior: 'smooth' });
+        }
+        return { ok: true, scrollY: window.scrollY };
       }
 
       if (action.kind === 'scrollBy') {

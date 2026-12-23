@@ -181,6 +181,37 @@ class MarvPageSession {
     return const [];
   }
 
+  /// Detects visible CAPTCHAs or password gates for safe human handoff.
+  Future<PageGuardStatus> detectPageGuards() async {
+    try {
+      final raw = await webViewController.evaluateJavascript(
+        source:
+            'window.__marvBridge ? window.__marvBridge.detectPageGuards() : null;',
+      );
+      if (raw is Map) return PageGuardStatus.fromJson(raw);
+    } catch (_) {}
+    return const PageGuardStatus();
+  }
+
+  /// Waits briefly for SPA DOM/network updates to settle after an interaction.
+  Future<void> waitForSettle({int timeoutMs = 1800}) async {
+    final stopwatch = Stopwatch()..start();
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    while (stopwatch.elapsedMilliseconds < timeoutMs) {
+      try {
+        final ready = await webViewController.evaluateJavascript(
+          source: 'document.readyState',
+        );
+        if (ready == 'complete' && stopwatch.elapsedMilliseconds >= 650) {
+          break;
+        }
+      } catch (_) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }
+
   /// Phase 2 Human-like Page Controllability seam.
   Future<Map<String, dynamic>> performAction(PageAction action) async {
     try {

@@ -196,9 +196,15 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
   Widget build(BuildContext context) {
     final palette = context.marv;
     final state = ref.watch(browserControllerProvider);
+    final aiAvailable = ref.watch(
+      aiControllerProvider.select(
+        (a) => a.isAvailableForSpace(isPrivateSpace: state.isPrivateSpaceActive),
+      ),
+    );
     final accent = state.isPrivateSpaceActive
         ? palette.privateAccent
         : state.activeSpace.accentColor;
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
     return Positioned.fill(
       child: Material(
@@ -208,8 +214,13 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
           child: Container(
             color: palette.canvas.withValues(alpha: 0.90),
             child: SafeArea(
-              child: Column(
-                children: [
+              bottom: keyboardInset == 0,
+              child: AnimatedPadding(
+                duration: const Duration(milliseconds: 120),
+                curve: Curves.easeOut,
+                padding: EdgeInsets.only(bottom: keyboardInset),
+                child: Column(
+                  children: [
                   // Current page quick actions (copy / share)
                   if (!widget.tab.isBlank)
                     Padding(
@@ -278,6 +289,54 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
                               },
                             ),
                           ],
+                        ),
+                      ),
+                    ),
+
+                  // Unified "Ask Marv" omnibar shortcut (only shown when AI key is configured)
+                  if (aiAvailable && _ctrl.text.trim().isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 4, 14, 4),
+                      child: Material(
+                        color: accent.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(14),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () {
+                            final q = _ctrl.text.trim();
+                            widget.onClose();
+                            ref
+                                .read(aiControllerProvider.notifier)
+                                .sendPrompt(prompt: q);
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 11,
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.auto_awesome_rounded,
+                                  size: 18,
+                                  color: accent,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'Ask Marv: "${_ctrl.text.trim()}"',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: palette.inkPrimary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -474,6 +533,7 @@ class _OmnibarOverlayState extends ConsumerState<OmnibarOverlay> {
                     ),
                   ),
                 ],
+              ),
               ),
             ),
           ),

@@ -25,8 +25,14 @@ class ViewportMetrics {
   final double visualViewportOffsetLeft;
   final double visualViewportOffsetTop;
 
+  double get scrollPercent {
+    final maxScroll = (docHeight - cssHeight).clamp(0.0, double.infinity);
+    if (maxScroll <= 0) return 0;
+    return (scrollY / maxScroll * 100).clamp(0.0, 100.0);
+  }
+
   /// Converts a screenshot pixel coordinate into CSS viewport coordinate
-  /// so Phase 2 multimodal vision models can target clicks accurately.
+  /// so multimodal vision models can target clicks accurately.
   (double x, double y) screenshotToCss(double px, double py) {
     final scale = devicePixelRatio * visualViewportScale;
     if (scale <= 0) return (px, py);
@@ -55,7 +61,6 @@ class ViewportMetrics {
   }
 }
 
-/// Phase 1 tab thumbnail + Phase 2 Vision capture payload.
 class ViewportCapture {
   const ViewportCapture({
     required this.bytes,
@@ -94,7 +99,6 @@ class ElementBounds {
       );
 }
 
-/// Phase 2 Set-of-Mark interactive element node extracted from live DOM + Shadow DOM.
 class InteractiveElementNode {
   const InteractiveElementNode({
     required this.id,
@@ -102,6 +106,10 @@ class InteractiveElementNode {
     required this.role,
     required this.label,
     this.href,
+    this.inputType = '',
+    this.value = '',
+    this.isSensitive = false,
+    this.options = const [],
     required this.cssRect,
     required this.pixelRect,
   });
@@ -111,27 +119,47 @@ class InteractiveElementNode {
   final String role;
   final String label;
   final String? href;
+  final String inputType;
+  final String value;
+  final bool isSensitive;
+  final List<String> options;
   final ElementBounds cssRect;
   final ElementBounds pixelRect;
 
   factory InteractiveElementNode.fromJson(Map<dynamic, dynamic> json) {
+    final rawOpts = json['options'];
     return InteractiveElementNode(
       id: (json['id'] as num).toInt(),
       tag: json['tag'] as String? ?? '',
       role: json['role'] as String? ?? '',
       label: json['label'] as String? ?? '',
       href: json['href'] as String?,
-      cssRect: ElementBounds.fromJson(
-        (json['cssRect'] as Map?) ?? const {},
-      ),
-      pixelRect: ElementBounds.fromJson(
-        (json['pixelRect'] as Map?) ?? const {},
-      ),
+      inputType: json['inputType'] as String? ?? '',
+      value: json['value'] as String? ?? '',
+      isSensitive: json['isSensitive'] == true,
+      options: rawOpts is List ? rawOpts.map((e) => e.toString()).toList() : const [],
+      cssRect: ElementBounds.fromJson((json['cssRect'] as Map?) ?? const {}),
+      pixelRect: ElementBounds.fromJson((json['pixelRect'] as Map?) ?? const {}),
     );
   }
 }
 
-/// Phase 2 Page Context payload (also used for Reading List excerpt extraction).
+class PageGuardStatus {
+  const PageGuardStatus({
+    this.hasCaptcha = false,
+    this.hasVisiblePasswordField = false,
+  });
+
+  final bool hasCaptcha;
+  final bool hasVisiblePasswordField;
+
+  factory PageGuardStatus.fromJson(Map<dynamic, dynamic> json) =>
+      PageGuardStatus(
+        hasCaptcha: json['hasCaptcha'] == true,
+        hasVisiblePasswordField: json['hasVisiblePasswordField'] == true,
+      );
+}
+
 class PageContextSnapshot {
   const PageContextSnapshot({
     required this.url,
@@ -167,7 +195,6 @@ class PageContextSnapshot {
   }
 }
 
-/// Phase 2 Human-like Page Action primitives.
 sealed class PageAction {
   const PageAction();
   Map<String, Object?> toJson();
@@ -195,10 +222,12 @@ class TypeTextAction extends PageAction {
   const TypeTextAction({
     this.elementId,
     required this.text,
+    this.clearFirst = true,
     this.submit = false,
   });
   final int? elementId;
   final String text;
+  final bool clearFirst;
   final bool submit;
 
   @override
@@ -206,7 +235,51 @@ class TypeTextAction extends PageAction {
         'kind': 'typeText',
         'elementId': elementId,
         'text': text,
+        'clearFirst': clearFirst,
         'submit': submit,
+      };
+}
+
+class SelectOptionAction extends PageAction {
+  const SelectOptionAction({
+    required this.elementId,
+    required this.valueOrLabel,
+  });
+  final int elementId;
+  final String valueOrLabel;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'kind': 'selectOption',
+        'elementId': elementId,
+        'valueOrLabel': valueOrLabel,
+      };
+}
+
+class PressKeyAction extends PageAction {
+  const PressKeyAction(this.key);
+  final String key;
+
+  @override
+  Map<String, Object?> toJson() => {'kind': 'pressKey', 'key': key};
+}
+
+class ScrollDirectionAction extends PageAction {
+  const ScrollDirectionAction({
+    required this.direction,
+    this.amount,
+    this.elementId,
+  });
+  final String direction; // 'up' | 'down' | 'top' | 'bottom'
+  final int? amount;
+  final int? elementId;
+
+  @override
+  Map<String, Object?> toJson() => {
+        'kind': 'scrollDirection',
+        'direction': direction,
+        if (amount != null) 'amount': amount,
+        if (elementId != null) 'elementId': elementId,
       };
 }
 

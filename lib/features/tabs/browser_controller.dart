@@ -6,6 +6,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../ai/context/tab_content_cache.dart';
 import '../../core/database/marv_database.dart';
 import '../../core/models/browser_models.dart';
 import '../../core/security/os_bridge.dart';
@@ -227,20 +228,25 @@ class BrowserController extends StateNotifier<BrowserState> {
     required MarvDatabase db,
     required AdblockEngine adblock,
     required OsBridge osBridge,
+    TabContentCache? tabCache,
   })  : _db = db,
         _adblock = adblock,
         _osBridge = osBridge,
+        _tabCache = tabCache,
         super(const BrowserState());
 
   final MarvDatabase _db;
   final AdblockEngine _adblock;
   final OsBridge _osBridge;
+  final TabContentCache? _tabCache;
   final TabPoolManager _pool = TabPoolManager(maxHotTabs: 5);
 
   /// Active live page sessions — doubles as the Phase 2 TabContextRegistry!
   final Map<String, MarvPageSession> _sessions = {};
   StreamSubscription<String>? _incomingUrlSub;
   static const _uuid = Uuid();
+
+  BrowserState get currentState => state;
 
   MarvPageSession? sessionFor(String? tabId) =>
       tabId == null ? null : _sessions[tabId];
@@ -584,7 +590,11 @@ class BrowserController extends StateNotifier<BrowserState> {
     return tab;
   }
 
-  Future<void> selectTab(String tabId, {bool inSecondaryPane = false}) async {
+  Future<void> selectTab(
+    String tabId, {
+    bool inSecondaryPane = false,
+    bool preserveCollapsed = false,
+  }) async {
     final tab = state.tabById(tabId);
     if (tab == null) return;
 
@@ -635,7 +645,8 @@ class BrowserController extends StateNotifier<BrowserState> {
       clearSplitSecondary: clearSplit,
       splitFocusedSecondary: false,
       hotTabIds: _pool.hotTabIds,
-      bottomPillCollapsed: false,
+      bottomPillCollapsed:
+          preserveCollapsed ? state.bottomPillCollapsed : false,
       findInPageOpen: false,
     );
   }
@@ -647,7 +658,7 @@ class BrowserController extends StateNotifier<BrowserState> {
     if (idx == -1) return;
     final nextIdx = (idx + delta).clamp(0, spaceTabs.length - 1);
     if (nextIdx != idx) {
-      await selectTab(spaceTabs[nextIdx].id);
+      await selectTab(spaceTabs[nextIdx].id, preserveCollapsed: true);
     }
   }
 
@@ -663,6 +674,7 @@ class BrowserController extends StateNotifier<BrowserState> {
 
     _pool.remove(tabId);
     _sessions.remove(tabId);
+    _tabCache?.remove(tabId);
     if (!tab.isPrivate) {
       await _db.deleteTab(tabId);
     }
@@ -978,14 +990,36 @@ class BrowserController extends StateNotifier<BrowserState> {
       await _sessions[tabId]?.applyTextZoom(zoom);
     }
 
-    // Record visit in History (never for Private Space)
+    // Record visit in History and warm Quick-Read cache (never for Private Space)
     if (!tab.isPrivate) {
       await _db.recordVisit(
         url: url,
         title: resolvedTitle,
         faviconUrl: state.tabById(tabId)?.faviconUrl,
       );
+      if (_tabCache != null) {
+        unawaited(_warmTabContentCache(tabId, resolvedTitle, url));
+      }
     }
+  }
+
+  Future<void> _warmTabContentCache(
+    String tabId,
+    String title,
+    String url,
+  ) async {
+    try {
+      final ctx = await _sessions[tabId]?.getPageContext(maxChars: 12000);
+      if (ctx != null && ctx.textExcerpt.isNotEmpty) {
+        _tabCache?.put(
+          tabId: tabId,
+          title: ctx.title.isNotEmpty ? ctx.title : title,
+          url: ctx.url.isNotEmpty ? ctx.url : url,
+          text: ctx.textExcerpt,
+          isPrivate: false,
+        );
+      }
+    } catch (_) {}
   }
 
   Future<void> onWebViewTitleChanged(String tabId, String title) async {
@@ -1001,11 +1035,15 @@ class BrowserController extends StateNotifier<BrowserState> {
     switch (type) {
       case 'themeColor':
         final hex = payload['hex'] as String?;
+        final bottomHex = payload['bottomHex'] as String?;
         await _updateTab(
           tabId,
-          (t) => hex == null
-              ? t.copyWith(clearThemeColor: true)
-              : t.copyWith(themeColorHex: hex),
+          (t) => t.copyWith(
+            themeColorHex: hex,
+            clearThemeColor: hex == null,
+            bottomColorHex: bottomHex,
+            clearBottomColor: bottomHex == null,
+          ),
           persist: false,
         );
       case 'metadata':
@@ -1024,11 +1062,8 @@ class BrowserController extends StateNotifier<BrowserState> {
       case 'scroll':
         if (tabId != state.activeTabId) return;
         final delta = (payload['delta'] as num? ?? 0).toDouble();
-        final atTop = payload['atTop'] == true;
         final y = (payload['y'] as num? ?? 0).round();
-        if (atTop || delta < -14) {
-          setBottomPillCollapsed(false);
-        } else if (delta > 22 && y > 80) {
+        if (delta > 22 && y > 80) {
           setBottomPillCollapsed(true);
         }
         await _updateTab(tabId, (t) => t.copyWith(scrollY: y), persist: false);

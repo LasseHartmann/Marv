@@ -41,6 +41,7 @@ class _StartPageState extends ConsumerState<StartPage> {
   final FocusNode _focusNode = FocusNode();
   Timer? _debounce;
   List<OmnibarSuggestion> _suggestions = const [];
+  bool _askAiMode = false;
 
   @override
   void initState() {
@@ -194,6 +195,16 @@ class _StartPageState extends ConsumerState<StartPage> {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return;
     _focusNode.unfocus();
+    final state = ref.read(browserControllerProvider);
+    final aiAvailable = ref
+        .read(aiControllerProvider)
+        .isAvailableForSpace(isPrivateSpace: state.isPrivateSpaceActive);
+    if (_askAiMode && aiAvailable) {
+      _inputCtrl.clear();
+      setState(() => _suggestions = const []);
+      ref.read(aiControllerProvider.notifier).sendPrompt(prompt: trimmed);
+      return;
+    }
     ref
         .read(browserControllerProvider.notifier)
         .navigateInput(trimmed, targetTabId: widget.tabId);
@@ -202,6 +213,11 @@ class _StartPageState extends ConsumerState<StartPage> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(browserControllerProvider);
+    final aiAvailable = ref.watch(
+      aiControllerProvider.select(
+        (a) => a.isAvailableForSpace(isPrivateSpace: state.isPrivateSpaceActive),
+      ),
+    );
     final palette = context.marv;
     final space = state.activeSpace;
     final accent = space.isPrivate ? palette.privateAccent : space.accentColor;
@@ -229,7 +245,7 @@ class _StartPageState extends ConsumerState<StartPage> {
                 20,
                 isWide ? 68 : 42,
                 20,
-                120,
+                120 + MediaQuery.viewInsetsOf(context).bottom,
               ),
               children: [
                 // Calm Marv Header + Active Space pill
@@ -330,7 +346,9 @@ class _StartPageState extends ConsumerState<StartPage> {
                             child: Row(
                               children: [
                                 Icon(
-                                  Icons.search_rounded,
+                                  _askAiMode && aiAvailable
+                                      ? Icons.auto_awesome_rounded
+                                      : Icons.search_rounded,
                                   size: 20,
                                   color: accent,
                                 ),
@@ -347,8 +365,9 @@ class _StartPageState extends ConsumerState<StartPage> {
                                       color: palette.inkPrimary,
                                     ),
                                     decoration: InputDecoration(
-                                      hintText:
-                                          'Search ${state.defaultSearchEngine.name}, URL, or !bang…',
+                                      hintText: _askAiMode && aiAvailable
+                                          ? 'Ask Marv anything or browse for me…'
+                                          : 'Search ${state.defaultSearchEngine.name}, URL, or !bang…',
                                       hintStyle: TextStyle(
                                         color: palette.inkMuted,
                                         fontSize: 15.5,
@@ -378,8 +397,52 @@ class _StartPageState extends ConsumerState<StartPage> {
                                       setState(() => _suggestions = const []);
                                     },
                                   )
+                                else if (aiAvailable)
+                                  GestureDetector(
+                                    onTap: () =>
+                                        setState(() => _askAiMode = !_askAiMode),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: _askAiMode
+                                            ? accent.withValues(alpha: 0.18)
+                                            : palette.canvas,
+                                        borderRadius: BorderRadius.circular(12),
+                                        border: Border.all(
+                                          color: _askAiMode
+                                              ? accent
+                                              : palette.hairline,
+                                        ),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.auto_awesome_rounded,
+                                            size: 13,
+                                            color: _askAiMode
+                                                ? accent
+                                                : palette.inkMuted,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            _askAiMode ? 'Ask Marv' : 'AI',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: _askAiMode
+                                                  ? accent
+                                                  : palette.inkMuted,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  )
                                 else
-                                  // Reserved subtle Phase 2 AI mode indicator chip
                                   Container(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 9,
