@@ -368,6 +368,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('omnibar_ask_marvin_btn')), findsOneWidget);
 
+    // Capture EditableTextState before typing -> must stay mounted & focused when
+    // suggestions appear after typing the first letter (no keyboard collapse!)
+    final initialEditableState =
+        tester.state<EditableTextState>(find.byType(EditableText));
+    expect(FocusManager.instance.primaryFocus, isNotNull);
+
     // Typing "!" yields bottom-up suggestions capped at <= 4 items
     await tester.enterText(find.byType(TextField), '!');
     await tester.pump(const Duration(milliseconds: 200));
@@ -381,6 +387,14 @@ void main() {
     );
     expect(suggestionTiles.evaluate().length, lessThanOrEqualTo(4));
     expect(suggestionTiles.evaluate().length, greaterThan(0));
+    expect(
+      identical(
+        tester.state<EditableTextState>(find.byType(EditableText)),
+        initialEditableState,
+      ),
+      isTrue,
+    );
+    expect(FocusManager.instance.primaryFocus, isNotNull);
 
     // Clear text and tap right-side AI button inside search bar -> opens clean Marvin sheet!
     await tester.enterText(find.byType(TextField), '');

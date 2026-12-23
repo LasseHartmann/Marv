@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
+import '../../ai/ui/marv_prism_icon.dart';
 import '../../app/theme/marv_theme.dart';
 import '../../core/providers.dart';
 import '../../core/transfer/wifi_transfer_service.dart';
@@ -194,11 +195,7 @@ class _ApiKeyQrShareSheetState extends ConsumerState<ApiKeyQrShareSheet> {
                         children: [
                           for (final label in _providerNames)
                             Chip(
-                              avatar: Icon(
-                                Icons.auto_awesome_rounded,
-                                size: 15,
-                                color: palette.accent,
-                              ),
+                              avatar: const MarvPrismIcon(size: 16),
                               label: Text(
                                 label,
                                 style: const TextStyle(fontSize: 12),

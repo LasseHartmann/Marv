@@ -9,6 +9,7 @@ import '../../core/utils/url_utils.dart';
 import '../../core/widgets/marv_sheet_drag_header.dart';
 import '../../core/widgets/marv_toast.dart';
 import '../models/ai_models.dart';
+import 'marv_prism_icon.dart';
 
 /// Dia-inspired Marvin Assistant UI used in BOTH:
 /// - iPad / Tablet right-hand Side Panel (`⌘E`)
@@ -131,19 +132,7 @@ class _AiAssistantPanelState extends ConsumerState<AiAssistantPanel> {
               onPressed: () => setState(() => _showHistory = false),
             )
           else
-            Container(
-              width: 26,
-              height: 26,
-              decoration: BoxDecoration(
-                color: palette.accent.withValues(alpha: 0.13),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(
-                Icons.auto_awesome_rounded,
-                size: 15,
-                color: palette.accent,
-              ),
-            ),
+            const MarvPrismIcon(size: 22),
           const SizedBox(width: 9),
           Expanded(
             child: Column(
@@ -515,20 +504,8 @@ class _EmptyStarterView extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      color: palette.accent.withValues(alpha: 0.11),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Icon(
-                      Icons.auto_awesome_rounded,
-                      size: 22,
-                      color: palette.accent,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
+                  const MarvPrismIcon(size: 46),
+                  const SizedBox(height: 14),
                   Text(
                     marvinMode
                         ? 'Brain the size of a planet… go on then.'

@@ -7,6 +7,7 @@ import '../../core/providers.dart';
 import '../../core/widgets/marv_sheet_drag_header.dart';
 import '../../features/transfer/transfer_sheets.dart';
 import '../models/ai_models.dart';
+import 'marv_prism_icon.dart';
 
 /// BYOK Marv AI Settings Sheet:
 /// - Add/test/remove API keys for Google Gemini, OpenAI, Anthropic Claude,
@@ -71,12 +72,8 @@ class _AiSettingsSheetState extends ConsumerState<AiSettingsSheet> {
                   padding: const EdgeInsets.fromLTRB(20, 4, 12, 10),
                   child: Row(
                     children: [
-                      Icon(
-                        Icons.auto_awesome_rounded,
-                        size: 20,
-                        color: palette.accent,
-                      ),
-                      const SizedBox(width: 8),
+                      const MarvPrismIcon(size: 24),
+                      const SizedBox(width: 9),
                       Text(
                         'Marvin (BYOK)',
                         style: TextStyle(

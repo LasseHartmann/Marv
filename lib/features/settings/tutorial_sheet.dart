@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../ai/ui/marv_prism_icon.dart';
 import '../../app/theme/marv_theme.dart';
 import '../../core/providers.dart';
 import '../../core/widgets/marv_sheet_drag_header.dart';
@@ -117,10 +118,10 @@ class _TutorialSheetState extends ConsumerState<TutorialSheet> {
                     _GuideCard(
                       items: [
                         const _GuideRow(
-                          badge: '✦',
+                          badgeWidget: MarvPrismIcon(size: 18),
                           title: 'Ask from Search Bar',
                           detail:
-                              'Tap the sparkle on the right inside the search bar',
+                              'Tap the prism on the right inside the search or URL bar',
                         ),
                         const _GuideRow(
                           badge: '@tab',
@@ -240,12 +241,14 @@ class _GuideCard extends StatelessWidget {
 
 class _GuideRow extends StatelessWidget {
   const _GuideRow({
-    required this.badge,
+    this.badge,
+    this.badgeWidget,
     required this.title,
     required this.detail,
   });
 
-  final String badge;
+  final String? badge;
+  final Widget? badgeWidget;
   final String title;
   final String detail;
 
@@ -264,14 +267,15 @@ class _GuideRow extends StatelessWidget {
               color: palette.accent.withValues(alpha: 0.11),
               borderRadius: BorderRadius.circular(8),
             ),
-            child: Text(
-              badge,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: palette.accent,
-              ),
-            ),
+            child: badgeWidget ??
+                Text(
+                  badge ?? '',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: palette.accent,
+                  ),
+                ),
           ),
           const SizedBox(width: 12),
           Expanded(

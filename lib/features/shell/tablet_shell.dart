@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../ai/ui/agent_live_overlay.dart';
 import '../../ai/ui/ai_assistant_panel.dart';
+import '../../ai/ui/marv_prism_icon.dart';
 import '../../app/theme/marv_theme.dart';
 import '../../core/database/marv_database.dart';
 import '../../core/models/browser_models.dart';
@@ -522,13 +523,9 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                                       }
                                     },
                                     borderRadius: BorderRadius.circular(8),
-                                    child: Padding(
-                                      padding: const EdgeInsets.all(5),
-                                      child: Icon(
-                                        Icons.auto_awesome_rounded,
-                                        size: 17,
-                                        color: spaceAccent,
-                                      ),
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(4),
+                                      child: MarvPrismIcon(size: 19),
                                     ),
                                   ),
                               ],
@@ -581,12 +578,9 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                           IconButton(
                             tooltip: 'Marvin (⌘E)',
                             visualDensity: VisualDensity.compact,
-                            icon: Icon(
-                              Icons.auto_awesome_rounded,
-                              size: 19,
-                              color: ai.panelOpen
-                                  ? spaceAccent
-                                  : palette.inkSecondary,
+                            icon: MarvPrismIcon(
+                              size: 21,
+                              muted: !ai.panelOpen,
                             ),
                             onPressed: aiCtrl.togglePanel,
                           ),
@@ -661,10 +655,7 @@ class _TabletShellState extends ConsumerState<TabletShell> {
                                       'Explain or summarize this highlighted selection.',
                                   selectionExcerpt: state.activeSelectionText,
                                 ),
-                                icon: const Icon(
-                                  Icons.auto_awesome_rounded,
-                                  size: 16,
-                                ),
+                                icon: const MarvPrismIcon(size: 17),
                                 label: const Text('Ask Marvin'),
                               ),
                             ),

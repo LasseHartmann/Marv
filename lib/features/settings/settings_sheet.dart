@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../ai/ui/ai_settings_screen.dart';
+import '../../ai/ui/marv_prism_icon.dart';
 import '../../app/theme/marv_theme.dart';
 import '../../core/database/marv_database.dart';
 import '../../core/models/browser_models.dart';
@@ -96,11 +97,9 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                     _SettingsCard(
                       children: [
                         ListTile(
-                          leading: Icon(
-                            Icons.auto_awesome_rounded,
-                            color: ai.isAiEnabled
-                                ? palette.accent
-                                : palette.inkMuted,
+                          leading: MarvPrismIcon(
+                            size: 24,
+                            muted: !ai.isAiEnabled,
                           ),
                           title: const Text('Marvin AI'),
                           subtitle: Text(

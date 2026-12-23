@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../ai/ui/agent_live_overlay.dart';
 import '../../ai/ui/ai_assistant_panel.dart';
+import '../../ai/ui/marv_prism_icon.dart';
 import '../../app/theme/marv_theme.dart';
 import '../../core/models/browser_models.dart';
 import '../../core/providers.dart';
@@ -272,6 +273,8 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                       accent: spaceAccent,
                       isPrivate: shell.isPrivate,
                       isDockedTray: true,
+                      showAiButton: aiAvailable,
+                      onTapAi: aiCtrl.openPanel,
                       onExpand: () => ctrl.setBottomPillCollapsed(false),
                       onTapAddress: () => ctrl.setOmnibarOpen(true),
                       onTapReload: ctrl.reloadOrStop,
@@ -528,7 +531,7 @@ class _PhoneShellState extends ConsumerState<PhoneShell>
                           selectionExcerpt: shell.activeSelectionText,
                         );
                       },
-                      icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                      icon: const MarvPrismIcon(size: 18),
                       label: const Text('Ask Marvin about selection'),
                     ),
                   ),
@@ -763,6 +766,8 @@ class _FloatingBottomPill extends StatelessWidget {
     required this.accent,
     required this.isPrivate,
     required this.isDockedTray,
+    this.showAiButton = false,
+    this.onTapAi,
     required this.onExpand,
     required this.onTapAddress,
     required this.onTapReload,
@@ -778,6 +783,8 @@ class _FloatingBottomPill extends StatelessWidget {
   final Color accent;
   final bool isPrivate;
   final bool isDockedTray;
+  final bool showAiButton;
+  final VoidCallback? onTapAi;
   final VoidCallback onExpand;
   final VoidCallback onTapAddress;
   final VoidCallback onTapReload;
@@ -897,6 +904,17 @@ class _FloatingBottomPill extends StatelessWidget {
                 color: inkSecondary,
               ),
               onPressed: onTapReload,
+            ),
+          if (showAiButton && onTapAi != null)
+            IconButton(
+              key: const ValueKey('bottom_marvin_btn'),
+              tooltip: 'Marvin',
+              visualDensity: VisualDensity.compact,
+              icon: const MarvPrismIcon(size: 21),
+              onPressed: () {
+                HapticFeedback.lightImpact();
+                onTapAi!();
+              },
             ),
           IconButton(
             key: const ValueKey('bottom_new_tab_btn'),
