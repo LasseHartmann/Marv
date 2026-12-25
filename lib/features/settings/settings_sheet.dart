@@ -415,6 +415,9 @@ class _SettingsSheetState extends ConsumerState<SettingsSheet> {
                             color: palette.shieldGreen,
                           ),
                           title: const Text('Receive via QR / Wi-Fi'),
+                          subtitle: const Text(
+                            'Scan a device QR or sync with Wear OS Watch',
+                          ),
                           onTap: () {
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(

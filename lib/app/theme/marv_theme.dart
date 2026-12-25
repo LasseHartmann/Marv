@@ -76,6 +76,23 @@ class MarvPalette extends ThemeExtension<MarvPalette> {
     isDark: true,
   );
 
+  /// True `#000000` OLED Wear OS palette for Pixel Watch 5 (Actua 360 display).
+  static const MarvPalette wearOled = MarvPalette(
+    canvas: Color(0xFF000000),
+    surface: Color(0xFF111319),
+    surfaceElevated: Color(0xFF1B1E28),
+    pillGlass: Color(0xE6141720),
+    hairline: Color(0xFF2A2F3D),
+    inkPrimary: Color(0xFFF6F7FB),
+    inkSecondary: Color(0xFFC2C6D4),
+    inkMuted: Color(0xFF83899B),
+    accent: Color(0xFF849BFF),
+    privateAccent: Color(0xFFA78BFF),
+    shieldGreen: Color(0xFF49C988),
+    dangerRed: Color(0xFFFF7272),
+    isDark: true,
+  );
+
   /// Dia signature fluid tinting: gently blends an extracted page theme color
   /// into the chrome/pill surface while preserving crisp contrast and calmness.
   Color tintedChrome(Color? pageColor, {Color? fallbackAccent, double strength = 0.16}) {
@@ -158,6 +175,7 @@ class MarvPalette extends ThemeExtension<MarvPalette> {
 class MarvTheme {
   static ThemeData light() => _build(MarvPalette.light, Brightness.light);
   static ThemeData dark() => _build(MarvPalette.dark, Brightness.dark);
+  static ThemeData wearOled() => _build(MarvPalette.wearOled, Brightness.dark);
 
   static ThemeData _build(MarvPalette p, Brightness brightness) {
     final colorScheme = ColorScheme(

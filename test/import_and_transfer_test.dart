@@ -307,5 +307,104 @@ GitHub,https://github.com,lasse,gh-pw-12345,
       final recTabs = await receiverDb.getPersistedTabs();
       expect(recTabs.any((t) => t.id == 'tab-sync-1'), isTrue);
     });
+
+    test('reverse-QR Phone-to-Watch Wi-Fi sync transfers AI keys, Marvin Mode, bookmarks & reading list', () async {
+      final phoneDb = await openMemDb();
+      final phoneKeyVault = AiKeyVault(inMemoryForTest: {});
+      final phonePwVault = PasswordVault(inMemoryForTest: {});
+
+      final watchDb = await openMemDb();
+      final watchKeyVault = AiKeyVault(inMemoryForTest: {});
+      final watchPwVault = PasswordVault(inMemoryForTest: {});
+
+      final transfer = WifiTransferService();
+      addTearDown(() async {
+        await phoneDb.close();
+        await watchDb.close();
+      });
+
+      // Seed Phone Marv with Gemini key, Marvin Mode enabled, bookmark & reading list item
+      await phoneKeyVault.writeKey('provider-gemini', 'AIzaSyWatchSyncedKey777');
+      final phoneAiSettings = await phoneDb.getAiSettings();
+      await phoneDb.saveAiSettings(phoneAiSettings.copyWith(marvinMode: true));
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await phoneDb.upsertBookmark(
+        BookmarkItem(
+          id: 'bm-watch-1',
+          spaceId: MarvDatabase.mainGroupId,
+          title: 'Wear OS Docs',
+          url: 'https://developer.android.com/wear',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await phoneDb.saveToReadingList(
+        url: 'https://example.org/watch-read',
+        title: 'Offline Watch Article',
+        excerpt: 'Great read on Pixel Watch 5',
+      );
+
+      // Watch starts reverse-QR receiver server
+      final watchSession = await transfer.startWatchReceiveSession(
+        db: watchDb,
+        keyVault: watchKeyVault,
+        passwordVault: watchPwVault,
+        overrideIps: const ['127.0.0.1'],
+      );
+      addTearDown(watchSession.close);
+      expect(watchSession.pairingUri.startsWith('marv-watch-recv://v1?'), isTrue);
+
+      // Wrong token must be rejected with 403
+      final badResp = await Dio(
+        BaseOptions(validateStatus: (_) => true),
+      ).post<String>(
+        'http://127.0.0.1:${watchSession.port}/push',
+        queryParameters: {'t': 'wrong-token'},
+        data: [1, 2, 3],
+      );
+      expect(badResp.statusCode, 403);
+
+      // Phone scans Watch QR & pushes watch-scoped bundle
+      final bundle = await transfer.buildBundle(
+        db: phoneDb,
+        keyVault: phoneKeyVault,
+        passwordVault: phonePwVault,
+        selection: const TransferSelection(
+          includeTabGroupsAndTabs: false,
+          includeBookmarksAndReadingList: true,
+          includeHistory: false,
+          includeSearchAndSettings: true,
+          includeAiKeysAndSkills: true,
+          includePasswords: false,
+        ),
+      );
+
+      final doneFuture = watchSession.statusStream
+          .firstWhere((s) => s == WifiWatchReceiverStatus.completed);
+
+      final summary = await transfer.pushBundleToWatchUri(
+        rawWatchUri: watchSession.pairingUri,
+        bundle: bundle,
+      );
+      expect(summary, isNotEmpty);
+
+      await doneFuture.timeout(const Duration(seconds: 3));
+      expect(watchSession.status, WifiWatchReceiverStatus.completed);
+
+      // Verify Watch received API key, Marvin Mode, bookmark & reading list
+      expect(
+        await watchKeyVault.readKey('provider-gemini'),
+        'AIzaSyWatchSyncedKey777',
+      );
+      final watchAiSettings = await watchDb.getAiSettings();
+      expect(watchAiSettings.marvinMode, isTrue);
+      final watchBookmarks = await watchDb.getBookmarks();
+      expect(watchBookmarks.any((b) => b.id == 'bm-watch-1'), isTrue);
+      final watchReading = await watchDb.getReadingList();
+      expect(
+        watchReading.any((r) => r.url == 'https://example.org/watch-read'),
+        isTrue,
+      );
+    });
   });
 }

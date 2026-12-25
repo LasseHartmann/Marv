@@ -918,6 +918,25 @@ class MarvDatabase {
 
   // ---- App Prefs ----
 
+  Future<String?> getPref(String key) async {
+    final rows = await _db.query(
+      'app_prefs',
+      where: 'key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['value'] as String?;
+  }
+
+  Future<void> setPref(String key, String value) async {
+    await _db.insert(
+      'app_prefs',
+      {'key': key, 'value': value},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
   Future<AppSettings> getAppSettings() async {
     final rows = await _db.query('app_prefs');
     final map = {for (final r in rows) r['key'] as String: r['value'] as String};

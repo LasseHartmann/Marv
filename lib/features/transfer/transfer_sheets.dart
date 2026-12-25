@@ -691,11 +691,14 @@ class _QrTransferReceiveSheetState
 
     final keyPayload = transfer.decodeApiKeyQr(trimmed);
     final wifiPairing = transfer.parsePairingUri(trimmed);
-    if (keyPayload == null && wifiPairing == null) {
+    final watchReceivePairing = transfer.parseWatchReceiveUri(trimmed);
+    if (keyPayload == null &&
+        wifiPairing == null &&
+        watchReceivePairing == null) {
       if (mounted) {
         setState(() {
           _errorText =
-              'Not a Marv QR code. Scan a Marvin API Key QR or Wi-Fi Transfer QR.';
+              'Not a Marv QR code. Scan a Marvin API Key QR, Wi-Fi Transfer QR, or Pixel Watch Sync QR.';
         });
       }
       return;
@@ -706,11 +709,57 @@ class _QrTransferReceiveSheetState
       _errorText = null;
       _statusText = keyPayload != null
           ? 'Detected Marvin API key QR…'
-          : 'Connecting over local Wi-Fi & decrypting…';
+          : watchReceivePairing != null
+              ? 'Detected Marv for Wear OS QR…'
+              : 'Connecting over local Wi-Fi & decrypting…';
     });
     await _scannerCtrl.stop();
 
     try {
+      if (watchReceivePairing != null) {
+        final confirmed = await _confirmWatchPush();
+        if (confirmed != true) {
+          if (mounted) {
+            setState(() {
+              _handling = false;
+              _statusText = null;
+            });
+            await _scannerCtrl.start();
+          }
+          return;
+        }
+        setState(() => _statusText = 'Encrypting & syncing to Pixel Watch…');
+        final bundle = await transfer.buildBundle(
+          db: ref.read(databaseProvider),
+          keyVault: ref.read(aiKeyVaultProvider),
+          passwordVault: ref.read(passwordVaultProvider),
+          selection: const TransferSelection(
+            includeTabGroupsAndTabs: false,
+            includeBookmarksAndReadingList: true,
+            includeHistory: false,
+            includeSearchAndSettings: true,
+            includeAiKeysAndSkills: true,
+            includePasswords: false,
+          ),
+        );
+        final summary = await transfer.pushBundleToWatchUri(
+          rawWatchUri: trimmed,
+          bundle: bundle,
+        );
+        if (mounted) {
+          Navigator.pop(context);
+          MarvToast.show(
+            context,
+            summary.isEmpty
+                ? 'Synced with Marv on Watch'
+                : 'Synced to Watch: ${summary.join(', ')}',
+            icon: Icons.watch_rounded,
+            duration: const Duration(milliseconds: 2600),
+          );
+        }
+        return;
+      }
+
       if (keyPayload != null) {
         final confirmed = await _confirmApiKeyImport(keyPayload);
         if (confirmed != true) {
@@ -785,6 +834,28 @@ class _QrTransferReceiveSheetState
         await _scannerCtrl.start();
       }
     }
+  }
+
+  Future<bool?> _confirmWatchPush() {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Sync to Marv on Watch?'),
+        content: const Text(
+          'Sends your Marvin AI API keys, Marvin Mode setting, Bookmarks, Reading List, and Search Engines directly to your Watch over local Wi-Fi (AES-256-GCM). Passwords and private tabs are never sent.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Sync to Watch'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<bool?> _confirmApiKeyImport(QrKeySharePayload payload) {
@@ -1032,7 +1103,7 @@ class _QrTransferReceiveSheetState
                   child: Column(
                     children: [
                       const Text(
-                        'Point at a Marvin API Key QR or a Wi-Fi Transfer pairing QR',
+                        'Point at a Marvin API Key QR, Wi-Fi Transfer QR, or Watch Sync QR',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: Colors.white70, fontSize: 12.5),
                       ),

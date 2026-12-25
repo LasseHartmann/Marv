@@ -69,11 +69,15 @@ jobs:
       - name: Run tests
         run: flutter test
 
-      - name: Build Android debug APK
-        run: flutter build apk --debug
+      - name: Build Android & Wear OS debug APKs
+        run: |
+          flutter build apk --debug --flavor handheld
+          flutter build apk --debug --flavor wear --dart-define=MARV_FORM_FACTOR=wear
 
-      - name: Upload debug APK artifact
+      - name: Upload debug APK artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: marv-android-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: marv-android-debug-apks
+          path: |
+            build/app/outputs/flutter-apk/app-handheld-debug.apk
+            build/app/outputs/flutter-apk/app-wear-debug.apk

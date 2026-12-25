@@ -91,4 +91,19 @@ class UrlUtils {
     if (trimmed.isEmpty) return 'download';
     return trimmed.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
   }
+
+  static String normalizeUrl(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return trimmed;
+    if (trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('about:') ||
+        trimmed.startsWith('marv://')) {
+      return trimmed;
+    }
+    if (trimmed.startsWith('//')) {
+      return 'https:$trimmed';
+    }
+    return 'https://$trimmed';
+  }
 }

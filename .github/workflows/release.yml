@@ -1,4 +1,4 @@
-name: Release (Android APK, iPhone IPA & iPad IPA)
+name: Release (Android APK, Wear OS APK, iPhone IPA & iPad IPA)
 
 on:
   push:
@@ -76,17 +76,21 @@ jobs:
           flutter analyze
           flutter test
 
-      - name: Build Android release APK
+      - name: Build Android & Wear OS release APKs
         run: |
-          flutter build apk --release
+          flutter build apk --release --flavor handheld
+          flutter build apk --release --flavor wear --dart-define=MARV_FORM_FACTOR=wear
           mkdir -p release-assets
-          cp build/app/outputs/flutter-apk/app-release.apk release-assets/Marv-android.apk
+          cp build/app/outputs/flutter-apk/app-handheld-release.apk release-assets/Marv-android.apk
+          cp build/app/outputs/flutter-apk/app-wear-release.apk release-assets/Marv-wearos.apk
 
-      - name: Upload Android release artifact
+      - name: Upload Android & Wear OS release artifacts
         uses: actions/upload-artifact@v7
         with:
           name: release-android
-          path: release-assets/Marv-android.apk
+          path: |
+            release-assets/Marv-android.apk
+            release-assets/Marv-wearos.apk
 
   build-ios:
     runs-on: macos-latest
@@ -158,7 +162,7 @@ jobs:
       - name: Generate SHA-256 checksums
         run: |
           cd dist
-          sha256sum Marv-android.apk Marv-iphone-unsigned.ipa Marv-ipad-unsigned.ipa > SHA256SUMS.txt
+          sha256sum Marv-android.apk Marv-wearos.apk Marv-iphone-unsigned.ipa Marv-ipad-unsigned.ipa > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
@@ -175,6 +179,7 @@ jobs:
           ## Downloads
 
           - **Android (Release APK):** `Marv-android.apk` — download on your Android device and tap to install (enable *Install unknown apps* if prompted).
+          - **Wear OS (Pixel Watch 5 / Wear OS 7.1 Standalone APK):** `Marv-wearos.apk` — sideload onto your smartwatch via ADB (`adb install Marv-wearos.apk`) or Wear Installer.
           - **iPhone (Dedicated Unsigned IPA, exact Android phone experience):** `Marv-iphone-unsigned.ipa` — sideload with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), [Sideloadly](https://sideloadly.io/), or Xcode.
           - **iPad (Dedicated Unsigned IPA, Tablet Split View & Safari minimizable bar):** `Marv-ipad-unsigned.ipa` — sideload with [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), [Sideloadly](https://sideloadly.io/), or Xcode.
           - **Checksums:** `SHA256SUMS.txt`
@@ -185,6 +190,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" \
               dist/Marv-android.apk \
+              dist/Marv-wearos.apk \
               dist/Marv-iphone-unsigned.ipa \
               dist/Marv-ipad-unsigned.ipa \
               dist/SHA256SUMS.txt \
@@ -192,6 +198,7 @@ jobs:
           else
             gh release create "$TAG" \
               dist/Marv-android.apk \
+              dist/Marv-wearos.apk \
               dist/Marv-iphone-unsigned.ipa \
               dist/Marv-ipad-unsigned.ipa \
               dist/SHA256SUMS.txt \

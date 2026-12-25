@@ -23,6 +23,19 @@ android {
         versionName = flutter.versionName
     }
 
+    flavorDimensions += "device"
+    productFlavors {
+        create("handheld") {
+            dimension = "device"
+            isDefault = true
+        }
+        create("wear") {
+            dimension = "device"
+            applicationId = "com.marv.browser.wear"
+            minSdk = 30
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
@@ -40,4 +53,8 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    add("wearImplementation", "androidx.wear:wear-remote-interactions:1.1.0")
 }

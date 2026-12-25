@@ -14,6 +14,7 @@ import '../library/library_sheet.dart';
 import '../page_tools/site_info_sheet.dart';
 import '../settings/settings_sheet.dart';
 import '../tabs/tab_switcher_sheet.dart';
+import '../wear/wear_shell.dart';
 import 'phone_shell.dart';
 import 'tablet_shell.dart';
 
@@ -26,10 +27,22 @@ class MarvBrowserHome extends ConsumerStatefulWidget {
 
 class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
     with WidgetsBindingObserver {
+  bool _detectedWatchHardware = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (_formFactorOverride == 'auto') {
+      _detectWatchHardware();
+    }
+  }
+
+  Future<void> _detectWatchHardware() async {
+    final isWatch = await ref.read(wearBridgeProvider).isWatchDevice();
+    if (mounted && isWatch) {
+      setState(() => _detectedWatchHardware = true);
+    }
   }
 
   @override
@@ -38,13 +51,17 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
     super.dispose();
   }
 
+  bool get _isWear => _formFactorOverride == 'wear' || _detectedWatchHardware;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_isWear) return;
     ref.read(browserControllerProvider.notifier).onAppLifecycleChanged(state);
   }
 
   @override
   void didHaveMemoryPressure() {
+    if (_isWear) return;
     ref.read(browserControllerProvider.notifier).onMemoryPressure();
   }
 
@@ -150,6 +167,11 @@ class _MarvBrowserHomeState extends ConsumerState<MarvBrowserHome>
 
   @override
   Widget build(BuildContext context) {
+    final isWear = _formFactorOverride == 'wear' || _detectedWatchHardware;
+    if (isWear) {
+      return const WearShell();
+    }
+
     final isInitialized = ref.watch(
       browserControllerProvider.select((s) => s.isInitialized),
     );

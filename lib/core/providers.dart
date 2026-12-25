@@ -9,6 +9,9 @@ import '../features/adblock/adblock_engine.dart';
 import '../features/downloads/download_controller.dart';
 import '../features/omnibar/omnibar_parser.dart';
 import '../features/tabs/browser_controller.dart';
+import '../features/wear/wear_bridge.dart';
+import '../features/wear/wear_browser_controller.dart';
+import '../features/wear/wear_web_engine.dart';
 import 'backup/backup_service.dart';
 import 'backup/browser_data_importer.dart';
 import 'database/marv_database.dart';
@@ -69,6 +72,24 @@ final tabContentCacheProvider = Provider<TabContentCache>((ref) {
 
 final aiProviderRegistryProvider = Provider<AiProviderRegistry>((ref) {
   return AiProviderRegistry();
+});
+
+final wearBridgeProvider = Provider<WearBridge>((ref) {
+  return WearBridge();
+});
+
+final wearWebEngineProvider = Provider<WearWebEngine>((ref) {
+  final adblock = ref.watch(adblockEngineProvider);
+  return WearWebEngine(adblock: adblock);
+});
+
+final wearBrowserControllerProvider =
+    StateNotifierProvider<WearBrowserController, WearBrowserState>((ref) {
+  final db = ref.watch(databaseProvider);
+  final engine = ref.watch(wearWebEngineProvider);
+  final ctrl = WearBrowserController(db: db, engine: engine);
+  ctrl.initialize();
+  return ctrl;
 });
 
 final downloadControllerProvider =

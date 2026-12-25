@@ -201,6 +201,60 @@ class WifiPairingInfo {
 
 enum WifiSenderStatus { waiting, transferring, completed, expired, closed }
 
+enum WifiWatchReceiverStatus { waiting, receiving, completed, expired, closed }
+
+class WifiWatchReceiveSession {
+  WifiWatchReceiveSession._({
+    required this._server,
+    required this.pairingUri,
+    required this.candidateIps,
+    required this.port,
+  });
+
+  final HttpServer _server;
+  final String pairingUri;
+  final List<String> candidateIps;
+  final int port;
+
+  final StreamController<WifiWatchReceiverStatus> _statusCtrl =
+      StreamController<WifiWatchReceiverStatus>.broadcast();
+  WifiWatchReceiverStatus _status = WifiWatchReceiverStatus.waiting;
+  List<String> _summaryLines = const [];
+  Timer? _expiryTimer;
+  bool _closed = false;
+
+  WifiWatchReceiverStatus get status => _status;
+  List<String> get summaryLines => _summaryLines;
+  Stream<WifiWatchReceiverStatus> get statusStream => _statusCtrl.stream;
+
+  void _setStatus(WifiWatchReceiverStatus next) {
+    if (_closed &&
+        next != WifiWatchReceiverStatus.closed &&
+        next != WifiWatchReceiverStatus.completed) {
+      return;
+    }
+    _status = next;
+    if (!_statusCtrl.isClosed) {
+      _statusCtrl.add(next);
+    }
+  }
+
+  Future<void> close({
+    WifiWatchReceiverStatus finalStatus = WifiWatchReceiverStatus.closed,
+    List<String>? summaryLines,
+  }) async {
+    if (_closed) return;
+    _closed = true;
+    if (summaryLines != null) _summaryLines = summaryLines;
+    _expiryTimer?.cancel();
+    _setStatus(finalStatus);
+    try {
+      await _server.close(force: true);
+    } catch (_) {}
+    await _statusCtrl.close();
+  }
+}
+
 class WifiTransferSenderSession {
   WifiTransferSenderSession._({
     required this._server,
@@ -280,6 +334,7 @@ class WifiTransferService {
 
   static const String keySchemePrefix = 'marv-key://v1';
   static const String syncSchemePrefix = 'marv-sync://v1';
+  static const String watchReceiveSchemePrefix = 'marv-watch-recv://v1';
 
   // ---- Direct Offline Marvin API Key QR ----
 
@@ -641,6 +696,227 @@ class WifiTransferService {
     );
   }
 
+  /// Parses a Phone-to-Watch reverse-QR pairing URI (`marv-watch-recv://v1`).
+  WifiPairingInfo? parseWatchReceiveUri(String raw) {
+    final trimmed = raw.trim();
+    if (!trimmed.startsWith(watchReceiveSchemePrefix)) return null;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null) return null;
+
+    final primaryIp = uri.queryParameters['ip']?.trim() ?? '';
+    final extraIps = (uri.queryParameters['ips'] ?? '')
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final port = int.tryParse(uri.queryParameters['port'] ?? '') ?? 0;
+    final token = uri.queryParameters['t']?.trim() ?? '';
+    final keyB64 = uri.queryParameters['k']?.trim() ?? '';
+
+    if (primaryIp.isEmpty || port <= 0 || token.isEmpty || keyB64.isEmpty) {
+      return null;
+    }
+
+    try {
+      final keyBytes = base64Url.decode(base64Url.normalize(keyB64));
+      if (keyBytes.length != 32) return null;
+      return WifiPairingInfo(
+        candidateIps: [primaryIp, ...extraIps],
+        port: port,
+        token: token,
+        keyBytes: Uint8List.fromList(keyBytes),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Starts a one-time encrypted HTTP receiver on Wear OS so Phone Marv can
+  /// scan the Watch's QR code (`marv-watch-recv://v1`) and push AI keys,
+  /// Marvin Mode, bookmarks, reading list, and search engines over local Wi-Fi.
+  Future<WifiWatchReceiveSession> startWatchReceiveSession({
+    required MarvDatabase db,
+    required AiKeyVault keyVault,
+    required PasswordVault passwordVault,
+    List<String>? overrideIps,
+    Duration ttl = const Duration(minutes: 5),
+  }) async {
+    final ips = overrideIps ?? await discoverLanIps();
+    if (ips.isEmpty) {
+      throw const SocketException(
+        'Watch is not on Wi-Fi. Connect your Pixel Watch to the same Wi-Fi network as your phone.',
+      );
+    }
+
+    final rng = Random.secure();
+    final keyBytes = Uint8List.fromList(
+      List<int>.generate(32, (_) => rng.nextInt(256)),
+    );
+    final tokenBytes = List<int>.generate(16, (_) => rng.nextInt(256));
+    final token = base64UrlEncode(tokenBytes).replaceAll('=', '');
+
+    final server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+    final port = server.port;
+    final keyB64 = base64UrlEncode(keyBytes).replaceAll('=', '');
+    final primaryIp = ips.first;
+    final altIps = ips.skip(1).take(2).join(',');
+
+    final pairingUri = Uri(
+      scheme: 'marv-watch-recv',
+      host: 'v1',
+      queryParameters: {
+        'ip': primaryIp,
+        if (altIps.isNotEmpty) 'ips': altIps,
+        'port': '$port',
+        't': token,
+        'k': keyB64,
+      },
+    ).toString();
+
+    final session = WifiWatchReceiveSession._(
+      server: server,
+      pairingUri: pairingUri,
+      candidateIps: ips,
+      port: port,
+    );
+
+    session._expiryTimer = Timer(ttl, () {
+      session.close(finalStatus: WifiWatchReceiverStatus.expired);
+    });
+
+    server.listen((HttpRequest req) async {
+      final providedToken = req.uri.queryParameters['t'] ?? '';
+      if (!_constantTimeEquals(providedToken, token)) {
+        req.response
+          ..statusCode = HttpStatus.forbidden
+          ..write('Invalid pairing token');
+        await req.response.close();
+        return;
+      }
+
+      if (req.method == 'POST' && req.uri.path == '/push') {
+        session._setStatus(WifiWatchReceiverStatus.receiving);
+        try {
+          final builder = BytesBuilder(copy: false);
+          await for (final chunk in req) {
+            builder.add(chunk);
+            if (builder.length > 12 * 1024 * 1024) {
+              throw const FormatException('Payload too large');
+            }
+          }
+          final wireBytes = builder.toBytes();
+          if (wireBytes.length < 29) {
+            throw const FormatException('Corrupted encrypted payload');
+          }
+
+          final nonce = wireBytes.sublist(0, 12);
+          final mac = Mac(wireBytes.sublist(12, 28));
+          final cipherText = wireBytes.sublist(28);
+
+          final clearCompressed = await _aes.decrypt(
+            SecretBox(cipherText, nonce: nonce, mac: mac),
+            secretKey: SecretKey(keyBytes),
+          );
+          final jsonText = utf8.decode(gzip.decode(clearCompressed));
+          final decoded = jsonDecode(jsonText);
+          if (decoded is! Map<String, dynamic> ||
+              decoded['format'] != 'marv_wifi_transfer_v1') {
+            throw const FormatException('Unrecognized Marv transfer format.');
+          }
+
+          final bundle = _deserializeBundle(decoded);
+          await _applyBundleLocally(
+            db: db,
+            keyVault: keyVault,
+            passwordVault: passwordVault,
+            bundle: bundle,
+          );
+
+          final summary = bundle.summaryLines();
+          req.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            ..write(jsonEncode({'ok': true, 'summary': summary}));
+          await req.response.close();
+          await session.close(
+            finalStatus: WifiWatchReceiverStatus.completed,
+            summaryLines: summary,
+          );
+        } catch (e) {
+          req.response
+            ..statusCode = HttpStatus.badRequest
+            ..write('Sync failed: $e');
+          await req.response.close();
+          session._setStatus(WifiWatchReceiverStatus.waiting);
+        }
+        return;
+      }
+
+      req.response.statusCode = HttpStatus.notFound;
+      await req.response.close();
+    });
+
+    return session;
+  }
+
+  /// Called by Phone Marv after scanning a Watch's `marv-watch-recv://v1` QR:
+  /// encrypts [bundle] with the Watch's ephemeral AES-256-GCM key and pushes
+  /// it directly over local Wi-Fi.
+  Future<List<String>> pushBundleToWatchUri({
+    required String rawWatchUri,
+    required MarvTransferBundle bundle,
+  }) async {
+    final pairing = parseWatchReceiveUri(rawWatchUri);
+    if (pairing == null) {
+      throw const FormatException('Invalid Watch sync QR code.');
+    }
+
+    final rng = Random.secure();
+    final nonce = Uint8List.fromList(
+      List<int>.generate(12, (_) => rng.nextInt(256)),
+    );
+    final plainJson = jsonEncode(_serializeBundle(bundle));
+    final compressed = gzip.encode(utf8.encode(plainJson));
+    final box = await _aes.encrypt(
+      compressed,
+      secretKey: SecretKey(pairing.keyBytes),
+      nonce: nonce,
+    );
+
+    final wireBytes = BytesBuilder(copy: false)
+      ..add(nonce)
+      ..add(box.mac.bytes)
+      ..add(box.cipherText);
+    final payload = wireBytes.toBytes();
+
+    Object? lastError;
+    for (final ip in pairing.candidateIps) {
+      try {
+        final resp = await _dio.post<dynamic>(
+          'http://$ip:${pairing.port}/push',
+          queryParameters: {'t': pairing.token},
+          data: Stream.fromIterable([payload]),
+          options: Options(
+            headers: {
+              HttpHeaders.contentTypeHeader: ContentType.binary.mimeType,
+              HttpHeaders.contentLengthHeader: payload.length,
+            },
+          ),
+        );
+        if (resp.statusCode == 200) {
+          return bundle.summaryLines();
+        }
+      } catch (e) {
+        lastError = e;
+      }
+    }
+
+    throw SocketException(
+      'Could not reach Watch on Wi-Fi (${pairing.candidateIps.join(', ')}). '
+      'Make sure your phone and Pixel Watch are on the same Wi-Fi network. ($lastError)',
+    );
+  }
+
   /// Merges the received [transfer] bundle into SQLite, OS Keystore/Keychain,
   /// and PasswordVault, then notifies the sender so it shuts down cleanly.
   Future<void> applyReceivedTransfer({
@@ -649,7 +925,29 @@ class WifiTransferService {
     required PasswordVault passwordVault,
     required ReceivedWifiTransfer transfer,
   }) async {
-    final b = transfer.bundle;
+    await _applyBundleLocally(
+      db: db,
+      keyVault: keyVault,
+      passwordVault: passwordVault,
+      bundle: transfer.bundle,
+    );
+
+    // Best-effort completion ack to sender so it shows "Transfer Complete"
+    try {
+      await _dio.post<void>(
+        'http://${transfer.matchedIp}:${transfer.pairing.port}/ack',
+        queryParameters: {'t': transfer.pairing.token},
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _applyBundleLocally({
+    required MarvDatabase db,
+    required AiKeyVault keyVault,
+    required PasswordVault passwordVault,
+    required MarvTransferBundle bundle,
+  }) async {
+    final b = bundle;
 
     if (b.spaces.isNotEmpty ||
         b.bookmarks.isNotEmpty ||
@@ -691,14 +989,6 @@ class WifiTransferService {
     if (b.logins.isNotEmpty) {
       await passwordVault.importDecryptedLogins(db, b.logins);
     }
-
-    // Best-effort completion ack to sender so it shows "Transfer Complete"
-    try {
-      await _dio.post<void>(
-        'http://${transfer.matchedIp}:${transfer.pairing.port}/ack',
-        queryParameters: {'t': transfer.pairing.token},
-      );
-    } catch (_) {}
   }
 
   /// Discovers local LAN IPv4 addresses, prioritizing Wi-Fi interfaces and
@@ -789,6 +1079,7 @@ class WifiTransferService {
             'allow_private': b.aiSettings!.allowInPrivateSpace,
             'max_agent_steps': b.aiSettings!.maxAgentSteps,
             'custom_instructions': b.aiSettings!.customInstructions,
+            'marvin_mode': b.aiSettings!.marvinMode,
           },
         'ai_skills': b.aiSkills.map((e) => e.toMap()).toList(),
         'ai_memories': b.aiMemories.map((e) => e.toMap()).toList(),
@@ -824,6 +1115,7 @@ class WifiTransferService {
         allowInPrivateSpace: s['allow_private'] == true,
         maxAgentSteps: (s['max_agent_steps'] as num?)?.toInt() ?? 15,
         customInstructions: s['custom_instructions'] as String? ?? '',
+        marvinMode: s['marvin_mode'] == true,
       );
     }
 
